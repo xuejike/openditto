@@ -77,9 +77,9 @@ func TestTruncate(t *testing.T) {
 
 // fakeRepo 是内存版 Repository，用于测试历史服务逻辑。
 type fakeRepo struct {
-	clips   map[int64]*Clip
-	formats map[int64][]Format
-	nextID  int64
+	clips    map[int64]*Clip
+	formats  map[int64][]Format
+	nextID   int64
 	settings map[string]string
 }
 
@@ -178,6 +178,13 @@ func (r *fakeRepo) Trim(_ context.Context, keep int) error {
 func (r *fakeRepo) SetPinned(_ context.Context, id int64, pinned bool) error {
 	if c, ok := r.clips[id]; ok {
 		c.Pinned = pinned
+	}
+	return nil
+}
+
+func (r *fakeRepo) SetTags(_ context.Context, id int64, tags []string) error {
+	if c, ok := r.clips[id]; ok {
+		c.Tags = tags
 	}
 	return nil
 }

@@ -69,6 +69,7 @@ var (
 	htmlIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>`))
 	imageIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>`))
 	filesIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`))
+	tagIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>`))
 )
 
 func kindIcon(k core.Kind) *ui.SVG {
@@ -129,6 +130,14 @@ type app struct {
 	appliedLogin    bool
 	langIndex       int // 语言选择：0 跟随系统，1 简体中文，2 英语
 	appliedLang     int
+	restoreClip     bool // 粘贴后恢复剪贴板
+	appliedRestore  bool
+	ignore          core.IgnoreRules // 忽略规则（镜像 watcher，供设置页展示）
+	ignoreDraft     string           // 设置页新增忽略规则输入
+	ignoreInput     ui.Handle
+	tagEditing      bool   // 面板正在编辑所选条目标签
+	tagDraft        string // 标签编辑草稿（逗号分隔）
+	tagInput        ui.Handle
 }
 
 // view 构建快捷面板：搜索框 + 虚拟化历史列表 + 底部提示。
@@ -141,42 +150,65 @@ func (a *app) view(c *ui.Context) {
 	} else {
 		root.Background(t.Background)
 	}
-	// 有搜索词时 Esc 先清空，再按一次关闭面板。
-	if a.query != "" && c.Shortcut(0, ui.KeyEscape) {
-		a.query = ""
-		a.requestReload()
-	}
-	if c.Shortcut(0, ui.KeyDown) {
-		a.choose(a.chosen + 1)
-	}
-	if c.Shortcut(0, ui.KeyUp) {
-		a.choose(a.chosen - 1)
-	}
-	if c.Shortcut(0, ui.KeyEnter) {
-		a.pasteFn(false)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyEnter) {
-		a.pasteFn(true) // 纯文本粘贴
-	}
-	if c.Shortcut(0, ui.KeyDelete) {
-		a.deleteChosen()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyP) {
-		a.pinChosen()
+	// 标签编辑态：Enter 保存、Esc 取消，屏蔽其余列表快捷键避免误粘贴/删除。
+	if a.tagEditing {
+		if c.Shortcut(0, ui.KeyEscape) {
+			a.tagEditing = false
+		}
+		if c.Shortcut(0, ui.KeyEnter) {
+			a.commitTags()
+		}
+	} else {
+		// 有搜索词时 Esc 先清空，再按一次关闭面板。
+		if a.query != "" && c.Shortcut(0, ui.KeyEscape) {
+			a.query = ""
+			a.requestReload()
+		}
+		if c.Shortcut(0, ui.KeyDown) {
+			a.choose(a.chosen + 1)
+		}
+		if c.Shortcut(0, ui.KeyUp) {
+			a.choose(a.chosen - 1)
+		}
+		if c.Shortcut(0, ui.KeyEnter) {
+			a.pasteFn(false)
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyEnter) {
+			a.pasteFn(true) // 纯文本粘贴
+		}
+		if c.Shortcut(0, ui.KeyDelete) {
+			a.deleteChosen()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyP) {
+			a.pinChosen()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyT) {
+			a.startTagEdit()
+		}
 	}
 	c.OnShortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
 
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(16, 18).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, searchIcon).FontSize(20).TextColor(t.TextMuted)
-			input := ui.TextInputBase(c, &a.query).Bind(&a.input).Grow(1).FontSize(20).
-				Placeholder(i18n.T("panel.searchPlaceholder")).Label(i18n.T("panel.searchPlaceholder"))
-			if input.Changed() {
-				a.requestReload()
-			}
-			// 输入框聚焦时 Enter 优先由它消费。
-			if input.Submitted() {
-				a.pasteFn(false)
+			if a.tagEditing {
+				ui.Icon(c, tagIcon).FontSize(20).TextColor(t.TextMuted)
+				ti := ui.TextInputBase(c, &a.tagDraft).Bind(&a.tagInput).Grow(1).FontSize(20).
+					Placeholder(i18n.T("panel.tagPlaceholder")).Label(i18n.T("panel.tagPlaceholder"))
+				if ti.Submitted() {
+					a.commitTags()
+				}
+				ui.Text(c, i18n.T("panel.tagHint")).FontSize(11).TextColor(t.TextMuted)
+			} else {
+				ui.Icon(c, searchIcon).FontSize(20).TextColor(t.TextMuted)
+				input := ui.TextInputBase(c, &a.query).Bind(&a.input).Grow(1).FontSize(20).
+					Placeholder(i18n.T("panel.searchPlaceholder")).Label(i18n.T("panel.searchPlaceholder"))
+				if input.Changed() {
+					a.requestReload()
+				}
+				// 输入框聚焦时 Enter 优先由它消费。
+				if input.Submitted() {
+					a.pasteFn(false)
+				}
 			}
 		})
 		ui.Divider(c)
@@ -199,7 +231,7 @@ func (a *app) view(c *ui.Context) {
 		ui.Divider(c)
 		ui.Row(c).Padding(8, 16).Gap(16).Children(func() {
 			ui.Text(c, i18n.T("panel.footerToggle", keys(a.shortcut))).FontSize(11).TextColor(t.TextMuted).Grow(1)
-			ui.Text(c, i18n.T("panel.footerHints", keys("Cmd"), keys("Cmd"))).
+			ui.Text(c, i18n.T("panel.footerHints", keys("Cmd"), keys("Cmd"), keys("Cmd"))).
 				FontSize(11).TextColor(t.TextMuted)
 		})
 	})
@@ -312,6 +344,11 @@ func clipSubtitle(clip core.Clip, now time.Time) string {
 	}
 	if clip.Pinned {
 		sub += " · " + i18n.T("subtitle.pinned")
+	}
+	if len(clip.Tags) > 0 {
+		for _, t := range clip.Tags {
+			sub += " · #" + t
+		}
 	}
 	return sub
 }
@@ -489,6 +526,17 @@ func (a *app) quickPaste(n int) {
 func (a *app) pasteClipAsync(clip core.Clip, plain bool) {
 	go func() {
 		ctx := context.Background()
+		// 粘贴后恢复剪贴板：先快照当前内容，回贴完成后再写回。
+		var priorData transfer.Data
+		var priorHash string
+		restore := a.restoreClip
+		if restore {
+			if d, pf, _, ok := watcher.ReadCurrent(); ok {
+				priorData, priorHash = d, core.ComputeHash(pf)
+			} else {
+				restore = false // 当前剪贴板无可恢复内容
+			}
+		}
 		formats, err := a.hist.Formats(ctx, clip.ID)
 		if err != nil {
 			log.Printf("加载格式: %v", err)
@@ -534,6 +582,16 @@ func (a *app) pasteClipAsync(clip core.Clip, plain bool) {
 		}
 		if err := a.hist.Touch(ctx, clip.ID); err != nil {
 			log.Print(err)
+		}
+		// 恢复先前剪贴板内容；与本次回贴相同则无需恢复。
+		if restore && priorHash != core.ComputeHash(written) {
+			time.Sleep(200 * time.Millisecond) // 等目标应用读完剪贴板
+			if a.watch != nil {
+				a.watch.ExpectWrite(priorHash)
+			}
+			if err := mygo.Clipboard.Write(priorData); err != nil {
+				log.Printf("恢复剪贴板: %v", err)
+			}
 		}
 	}()
 }
@@ -742,6 +800,37 @@ func (a *app) settingsView(c *ui.Context) {
 				for i := 0; i < quickCount; i++ {
 					a.quickRow(c, i)
 				}
+			})
+			// 粘贴后恢复剪贴板开关（标签可点击，同自启开关）。
+			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+				components.Switch(c, &a.restoreClip, i18n.T("settings.restore"), components.SwitchOptions{HideLabel: true})
+				if components.Text(c, i18n.T("settings.restore")).Cursor(ui.CursorPointer).Clicked() {
+					a.restoreClip = !a.restoreClip
+				}
+			})
+			if a.restoreClip != a.appliedRestore {
+				a.applyRestore()
+			}
+			// 忽略规则：命中任一规则的内容不收录。
+			ui.Column(c).Gap(6).Children(func() {
+				components.Text(c, i18n.T("settings.ignore")).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("settings.ignoreHint")).FontSize(11).TextColor(t.TextMuted)
+				for i, rule := range a.ignore {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						components.Text(c, rule).Grow(1).SingleLine()
+						if components.Button(c, i18n.T("settings.ignoreRemove"), components.ButtonOutline).
+							Label(i18n.T("settings.ignoreRemoveItem", i+1)).Clicked() {
+							a.removeIgnore(i)
+						}
+					})
+				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.TextInputBase(c, &a.ignoreDraft).Bind(&a.ignoreInput).Grow(1).
+						Placeholder(i18n.T("settings.ignorePlaceholder")).Label(i18n.T("settings.ignorePlaceholder"))
+					if components.Button(c, i18n.T("settings.ignoreAdd"), components.ButtonOutline).Clicked() {
+						a.addIgnore()
+					}
+				})
 			})
 			if components.Button(c, i18n.T("settings.clear"), components.ButtonOutline).Clicked() {
 				go a.confirmClear()
@@ -1050,6 +1139,84 @@ func (a *app) applyLanguage() {
 	}
 }
 
+// applyRestore 应用"粘贴后恢复剪贴板"开关并持久化。
+func (a *app) applyRestore() {
+	a.appliedRestore = a.restoreClip
+	if a.saveFn != nil {
+		v := "0"
+		if a.restoreClip {
+			v = "1"
+		}
+		a.saveFn("restore", v)
+	}
+}
+
+// saveIgnore 同步忽略规则到 watcher 并持久化。
+func (a *app) saveIgnore() {
+	if a.watch != nil {
+		a.watch.SetIgnore(a.ignore)
+	}
+	if a.saveFn != nil {
+		a.saveFn("ignore", a.ignore.String())
+	}
+}
+
+// addIgnore 把输入框内容加入忽略规则（去空白、忽略大小写去重）。
+func (a *app) addIgnore() {
+	rule := strings.TrimSpace(a.ignoreDraft)
+	if rule == "" {
+		return
+	}
+	for _, r := range a.ignore {
+		if strings.EqualFold(r, rule) {
+			a.ignoreDraft = ""
+			return
+		}
+	}
+	a.ignore = append(a.ignore, rule)
+	a.ignoreDraft = ""
+	a.saveIgnore()
+}
+
+// removeIgnore 删除第 i 条忽略规则。
+func (a *app) removeIgnore(i int) {
+	if i < 0 || i >= len(a.ignore) {
+		return
+	}
+	a.ignore = append(a.ignore[:i], a.ignore[i+1:]...)
+	a.saveIgnore()
+}
+
+// startTagEdit 进入所选条目的标签编辑态，预填现有标签。
+func (a *app) startTagEdit() {
+	if len(a.clips) == 0 || a.chosen < 0 || a.chosen >= len(a.clips) {
+		return
+	}
+	a.tagDraft = strings.Join(a.clips[a.chosen].Tags, ", ")
+	a.tagEditing = true
+	a.tagInput.Focus()
+}
+
+// commitTags 保存标签草稿到所选条目并退出编辑态。
+func (a *app) commitTags() {
+	if !a.tagEditing {
+		return
+	}
+	a.tagEditing = false
+	if len(a.clips) == 0 || a.chosen < 0 || a.chosen >= len(a.clips) {
+		return
+	}
+	id := a.clips[a.chosen].ID
+	tags := core.ParseTags(a.tagDraft)
+	go func() {
+		if err := a.hist.SetTags(context.Background(), id, tags); err != nil {
+			log.Print(err)
+			return
+		}
+		a.requestReload()
+	}()
+}
+
 // confirmClear 弹出原生确认对话框后清空历史。
 func (a *app) confirmClear() {
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
@@ -1115,6 +1282,11 @@ func (a *app) ready() {
 
 	a.hist.SetOnChange(func() { a.panel.Update(a.reload) })
 	a.watch = watcher.Start(a.hist)
+	// 忽略规则与"粘贴后恢复剪贴板"开关：持久化设置加载后生效。
+	a.ignore = core.ParseIgnore(a.hist.Setting(ctx, "ignore", ""))
+	a.watch.SetIgnore(a.ignore)
+	a.restoreClip = a.hist.Setting(ctx, "restore", "1") != "0"
+	a.appliedRestore = a.restoreClip
 	a.watch.CaptureNow() // 启动时收录当前剪贴板内容
 
 	// 热键：优先用户保存的设置，其次依次尝试默认值。

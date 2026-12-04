@@ -58,6 +58,7 @@ type Clip struct {
 	LastUsedAt time.Time
 	UseCount   int
 	Pinned     bool
+	Tags       []string // 用户标签，用于分组/过滤（#标签 搜索）
 }
 
 // ComputeHash 对格式集合计算稳定哈希：按格式名排序后，

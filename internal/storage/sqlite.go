@@ -33,7 +33,8 @@ var schema = []string{
 		created_at   INTEGER NOT NULL,
 		last_used_at INTEGER NOT NULL,
 		use_count    INTEGER NOT NULL DEFAULT 1,
-		pinned       INTEGER NOT NULL DEFAULT 0
+		pinned       INTEGER NOT NULL DEFAULT 0,
+		tags         TEXT NOT NULL DEFAULT ''
 	)`,
 	`CREATE TABLE IF NOT EXISTS clip_formats (
 		clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
@@ -64,7 +65,26 @@ func Open(ctx context.Context, path string) (*Repo, error) {
 		db.Close()
 		return nil, fmt.Errorf("迁移拼音索引: %w", err)
 	}
+	if err := migrateTags(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("迁移标签列: %w", err)
+	}
 	return &Repo{db: db}, nil
+}
+
+// migrateTags 为旧版数据库补充标签列（默认空串，无需回填）。
+func migrateTags(ctx context.Context, db *sqlite.DB) error {
+	rows, err := db.Query(ctx, `PRAGMA table_info(clips)`)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows.Values {
+		if name, _ := row[1].(string); name == "tags" {
+			return nil // 已是新结构
+		}
+	}
+	_, err = db.Execute(ctx, `ALTER TABLE clips ADD COLUMN tags TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 // migratePinyin 为旧版数据库补充拼音索引列，并回填已有条目。
@@ -122,10 +142,10 @@ func (r *Repo) Close() error { return r.db.Close() }
 // Insert 在一个事务里写入剪辑元数据与全部格式，回填 c.ID。
 func (r *Repo) Insert(ctx context.Context, c *core.Clip) error {
 	stmts := []sqlite.Statement{{
-		SQL: `INSERT INTO clips (hash, kind, preview, text, pinyin, initials, created_at, last_used_at, use_count, pinned)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		SQL: `INSERT INTO clips (hash, kind, preview, text, pinyin, initials, created_at, last_used_at, use_count, pinned, tags)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		Args: []any{c.Hash, string(c.Kind), c.Preview, c.Text, c.Pinyin, c.Initials,
-			c.CreatedAt.Unix(), c.LastUsedAt.Unix(), c.UseCount, boolInt(c.Pinned)},
+			c.CreatedAt.Unix(), c.LastUsedAt.Unix(), c.UseCount, boolInt(c.Pinned), core.JoinTags(c.Tags)},
 	}}
 	results, err := r.db.Transaction(ctx, stmts)
 	if err != nil {
@@ -166,7 +186,7 @@ func (r *Repo) Touch(ctx context.Context, id int64, at time.Time) error {
 	return err
 }
 
-const clipCols = `id, hash, kind, preview, text, created_at, last_used_at, use_count, pinned, pinyin, initials`
+const clipCols = `id, hash, kind, preview, text, created_at, last_used_at, use_count, pinned, pinyin, initials, tags`
 
 // List 置顶优先，其余按最近使用倒序。
 func (r *Repo) List(ctx context.Context, limit int) ([]core.Clip, error) {
@@ -181,24 +201,39 @@ func (r *Repo) List(ctx context.Context, limit int) ([]core.Clip, error) {
 // Search 对预览与完整文本做不区分大小写的包含匹配；
 // 查询归一化（小写、去空白）后同时匹配拼音/首字母索引，
 // 让 "nihao"、"nh" 也能找到“你好”。
+// 支持 "#标签" 过滤：以 # 开头的词按标签精确匹配，与其余文本条件取交集。
 // 排序：首字母命中优先于全拼命中，避免短首字母查询被全拼子串误配淹没。
 func (r *Repo) Search(ctx context.Context, query string, limit int) ([]core.Clip, error) {
-	pattern := "%" + escapeLike(query) + "%"
-	sql := `SELECT ` + clipCols + ` FROM clips
-		 WHERE preview LIKE ? ESCAPE '\' OR text LIKE ? ESCAPE '\'`
-	args := []any{pattern, pattern}
-	order := ` ORDER BY pinned DESC, last_used_at DESC LIMIT ?`
-	if py := core.NormalizePinyin(query); py != "" {
-		pyPattern := "%" + escapeLike(py) + "%"
-		sql += ` OR pinyin LIKE ? ESCAPE '\' OR initials LIKE ? ESCAPE '\'`
-		args = append(args, pyPattern, pyPattern)
-		order = ` ORDER BY pinned DESC,
-			CASE WHEN initials LIKE ? ESCAPE '\' THEN 0
-			     WHEN pinyin LIKE ? ESCAPE '\' THEN 1 ELSE 2 END,
-			last_used_at DESC LIMIT ?`
-		args = append(args, pyPattern, pyPattern)
+	tags, rest := core.SplitTagQuery(query)
+	if rest == "" && len(tags) == 0 {
+		return r.List(ctx, limit)
 	}
-	sql += order
+	var conds []string
+	var whereArgs, orderArgs []any
+	order := ` ORDER BY pinned DESC, last_used_at DESC LIMIT ?`
+	if rest != "" {
+		pattern := "%" + escapeLike(rest) + "%"
+		textCond := `(preview LIKE ? ESCAPE '\' OR text LIKE ? ESCAPE '\'`
+		whereArgs = append(whereArgs, pattern, pattern)
+		if py := core.NormalizePinyin(rest); py != "" {
+			pyPattern := "%" + escapeLike(py) + "%"
+			textCond += ` OR pinyin LIKE ? ESCAPE '\' OR initials LIKE ? ESCAPE '\'`
+			whereArgs = append(whereArgs, pyPattern, pyPattern)
+			order = ` ORDER BY pinned DESC,
+				CASE WHEN initials LIKE ? ESCAPE '\' THEN 0
+				     WHEN pinyin LIKE ? ESCAPE '\' THEN 1 ELSE 2 END,
+				last_used_at DESC LIMIT ?`
+			orderArgs = append(orderArgs, pyPattern, pyPattern)
+		}
+		textCond += `)`
+		conds = append(conds, textCond)
+	}
+	for _, tag := range tags {
+		conds = append(conds, `tags LIKE ? ESCAPE '\'`)
+		whereArgs = append(whereArgs, "%,"+escapeLike(tag)+",%")
+	}
+	sql := `SELECT ` + clipCols + ` FROM clips WHERE ` + strings.Join(conds, " AND ") + order
+	args := append(whereArgs, orderArgs...)
 	args = append(args, limit)
 	rows, err := r.db.Query(ctx, sql, args...)
 	if err != nil {
@@ -250,6 +285,12 @@ func (r *Repo) SetPinned(ctx context.Context, id int64, pinned bool) error {
 	return err
 }
 
+// SetTags 覆盖一条剪辑的标签（哨兵逗号包裹存储）。
+func (r *Repo) SetTags(ctx context.Context, id int64, tags []string) error {
+	_, err := r.db.Execute(ctx, `UPDATE clips SET tags = ? WHERE id = ?`, core.JoinTags(tags), id)
+	return err
+}
+
 // Count 返回历史总条数。
 func (r *Repo) Count(ctx context.Context) (int, error) {
 	rows, err := r.db.Query(ctx, `SELECT COUNT(*) FROM clips`)
@@ -283,7 +324,7 @@ func (r *Repo) SetSetting(ctx context.Context, key, value string) error {
 
 // scanClip 把一行查询结果转为剪辑元数据。
 // 列序与 clipCols 一致：id, hash, kind, preview, text, created_at, last_used_at,
-// use_count, pinned, pinyin, initials。
+// use_count, pinned, pinyin, initials, tags。
 func scanClip(row []any) core.Clip {
 	id, _ := row[0].(int64)
 	hash, _ := row[1].(string)
@@ -296,6 +337,7 @@ func scanClip(row []any) core.Clip {
 	pinned, _ := row[8].(int64)
 	pinyin, _ := row[9].(string)
 	initials, _ := row[10].(string)
+	tags, _ := row[11].(string)
 	return core.Clip{
 		ID:         id,
 		Hash:       hash,
@@ -308,6 +350,7 @@ func scanClip(row []any) core.Clip {
 		LastUsedAt: time.Unix(used, 0),
 		UseCount:   int(count),
 		Pinned:     pinned != 0,
+		Tags:       core.SplitTags(tags),
 	}
 }
 

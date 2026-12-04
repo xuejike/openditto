@@ -15,6 +15,9 @@ A cross-platform clipboard manager written in Go, in the spirit of the classic W
 - **Pinyin search**: `nihao` or `nh` finds “你好”, including common polyphonic words (重庆/银行, etc.)
 - **Plain-text paste**: `Ctrl+Enter` pastes without formatting
 - **Organization**: pin (`Ctrl+P`), delete (`Del`), automatic trimming at the capacity limit
+- **Tags / groups**: `Ctrl+T` edits tags on the selected item; search `#tag` to filter, combinable with text/pinyin queries
+- **Ignore rules**: case-insensitive substring rules in Settings; matching content is never recorded
+- **Restore clipboard**: optionally put the previous clipboard content back after a paste (Settings toggle)
 - **Privacy**: content marked confidential by password managers (Concealed) is never recorded
 - **System integration**: tray icon, launch at login, single instance, auto-hide on focus loss (clicking anywhere else dismisses the panel)
 - **Localization**: Simplified Chinese / English / follow system, switchable live in Settings; the UI, tray, dialogs, relative times and history previews (image/file summaries) are all localized, and switching applies to existing history too
@@ -32,6 +35,7 @@ A cross-platform clipboard manager written in Go, in the spirit of the classic W
 | `Enter` | Paste in original formats |
 | `Ctrl+Enter` | Paste as plain text |
 | `Ctrl+P` | Pin/unpin |
+| `Ctrl+T` | Edit tags of the selected item |
 | `Del` | Delete the item |
 | `Esc` | Clear search / close the panel |
 
@@ -84,7 +88,7 @@ The core layer does not import MyGo, so the UI framework is replaceable; platfor
 - [x] M1 Windows MVP: watch → store → search → paste main path
 - [x] Quick paste: global hotkeys for items 1–10, per-slot customization/disable
 - [x] Localization: Simplified Chinese / English / follow system, live switching
-- [ ] M2 polish: groups/tags, ignore rules, restore clipboard after paste
+- [x] M2 polish: groups/tags, ignore rules, restore clipboard after paste
 - [ ] M3 cross-platform: macOS (accessibility permission guidance), Linux (X11 first, Wayland fallback)
 - [ ] M4 distribution: signing, auto-update, CI; longer-term encrypted cross-device sync
 

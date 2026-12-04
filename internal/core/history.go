@@ -26,6 +26,8 @@ type Repository interface {
 	// Trim 只保留最近 keep 条未置顶剪辑，置顶剪辑不受影响。
 	Trim(ctx context.Context, keep int) error
 	SetPinned(ctx context.Context, id int64, pinned bool) error
+	// SetTags 覆盖一条剪辑的标签。
+	SetTags(ctx context.Context, id int64, tags []string) error
 	Count(ctx context.Context) (int, error)
 	// 设置项读写（容量、热键等）。
 	GetSetting(ctx context.Context, key string) (string, error)
@@ -164,6 +166,17 @@ func (h *History) Clear(ctx context.Context) error {
 func (h *History) SetPinned(ctx context.Context, id int64, pinned bool) error {
 	h.mu.Lock()
 	err := h.repo.SetPinned(ctx, id, pinned)
+	h.mu.Unlock()
+	if err == nil {
+		h.notify()
+	}
+	return err
+}
+
+// SetTags 覆盖一条剪辑的标签。
+func (h *History) SetTags(ctx context.Context, id int64, tags []string) error {
+	h.mu.Lock()
+	err := h.repo.SetTags(ctx, id, tags)
 	h.mu.Unlock()
 	if err == nil {
 		h.notify()

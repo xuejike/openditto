@@ -41,6 +41,7 @@ var concealedMarkers = map[string]bool{
 type Watcher struct {
 	hist     *core.History
 	skipHash atomic.Pointer[string]
+	ignore   atomic.Pointer[core.IgnoreRules]
 	off      func()
 }
 
@@ -69,13 +70,44 @@ func (w *Watcher) ExpectWrite(hash string) {
 	w.skipHash.Store(&hash)
 }
 
+// SetIgnore 更新忽略规则；命中规则的内容不收录。
+func (w *Watcher) SetIgnore(r core.IgnoreRules) {
+	w.ignore.Store(&r)
+}
+
 // capture 读取当前剪贴板并收录。内容可能在读取前再次变化，
 // 读到什么就记什么；重复内容由历史服务按哈希去重。
 func (w *Watcher) capture() {
+	_, formats, files, ok := ReadCurrent()
+	if !ok {
+		return
+	}
+	clip, ok := core.FromFormats(formats, files, time.Now())
+	if !ok {
+		return
+	}
+	// 跳过本程序回贴产生的写入（只消费一次）。
+	if p := w.skipHash.Load(); p != nil && *p == clip.Hash {
+		w.skipHash.Store(nil)
+		return
+	}
+	// 忽略规则：命中即不记录。
+	if p := w.ignore.Load(); p != nil && p.Match(clip) {
+		return
+	}
+	if _, _, err := w.hist.Add(context.Background(), clip); err != nil {
+		log.Printf("收录剪辑: %v", err)
+	}
+}
+
+// ReadCurrent 读取当前剪贴板的多格式内容（含机密标记检查与损坏格式降级）。
+// 返回原始 transfer.Data（供写回）、核心格式、文件路径与是否有效。
+// 供 capture 收录与"粘贴后恢复剪贴板"快照共用。
+func ReadCurrent() (data transfer.Data, formats []core.Format, files []string, ok bool) {
 	// 机密标记检查：不读取内容即可判断。
 	for _, f := range mygo.Clipboard.Formats() {
 		if concealedMarkers[string(f)] {
-			return
+			return transfer.Data{}, nil, nil, false
 		}
 	}
 	// 只请求收录的格式：无参 Read 会渲染全部格式，
@@ -87,7 +119,7 @@ func (w *Watcher) capture() {
 	data, err := mygo.Clipboard.Read(want...)
 	if err != nil {
 		if errors.Is(err, transfer.ErrFormat) {
-			return // 无可收录格式（空剪贴板等）
+			return transfer.Data{}, nil, nil, false // 无可收录格式（空剪贴板等）
 		}
 		// 某个格式数据损坏（如非法 CF_HTML）时整体读取会失败，
 		// 退化为逐格式读取，保住其余可用格式。
@@ -101,15 +133,14 @@ func (w *Watcher) capture() {
 			reps = append(reps, transfer.Bytes(f, b))
 		}
 		if len(reps) == 0 {
-			return
+			return transfer.Data{}, nil, nil, false
 		}
 		data = transfer.New(transfer.NewItem(reps...))
 	}
-	var formats []core.Format
 	for _, item := range data.Items() {
 		for _, f := range item.Formats() {
 			if concealedMarkers[string(f)] {
-				return
+				return transfer.Data{}, nil, nil, false
 			}
 			if !keepFormats[f] {
 				continue
@@ -121,17 +152,9 @@ func (w *Watcher) capture() {
 			formats = append(formats, core.Format{Name: string(f), Data: b})
 		}
 	}
-	files, _ := data.Files()
-	clip, ok := core.FromFormats(formats, files, time.Now())
-	if !ok {
-		return
+	files, _ = data.Files()
+	if len(formats) == 0 && len(files) == 0 {
+		return transfer.Data{}, nil, nil, false
 	}
-	// 跳过本程序回贴产生的写入（只消费一次）。
-	if p := w.skipHash.Load(); p != nil && *p == clip.Hash {
-		w.skipHash.Store(nil)
-		return
-	}
-	if _, _, err := w.hist.Add(context.Background(), clip); err != nil {
-		log.Printf("收录剪辑: %v", err)
-	}
+	return data, formats, files, true
 }
