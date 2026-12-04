@@ -1127,15 +1127,27 @@ func trayIcon() []byte {
 }
 
 func main() {
+	// --quit：请求运行中的实例优雅退出（托盘图标随之干净移除）。
+	// 无运行实例时直接退出，不做任何事。供脚本/重启流程使用，避免强杀留残影。
+	quit := slices.Contains(os.Args, "--quit")
 	if !mygo.App.RequestSingleInstanceLock() {
-		return // 已有实例运行，由它的 OnSecondInstance 显示面板
+		return // 已有实例运行：--quit 交由它退出，否则由它的 OnSecondInstance 显示面板
+	}
+	if quit {
+		return // 没有别的实例，无需退出
 	}
 	a := &app{}
 	mygo.App.SetName("openDitto")
 	// 无 Dock/任务栏图标（macOS 打包时由 LSUIElement 声明）。
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {}) // 无窗口时保持运行
-	mygo.App.OnSecondInstance(func([]string, string) { a.show() })
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		if slices.Contains(args, "--quit") {
+			mygo.App.Quit()
+			return
+		}
+		a.show()
+	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 	mygo.App.OnQuitCanceled(func() { a.quitting = false })
 	mygo.App.OnQuit(func() {
