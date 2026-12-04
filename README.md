@@ -38,6 +38,12 @@ go tool mygo build   # 打包：build/windows-amd64/（含 NSIS 安装包）
 go run ./tools/dbdump  # 开发辅助：查看历史数据库
 ```
 
+直接构建可执行文件（Windows 必须带 `-H=windowsgui`，否则启动会弹出控制台窗口）：
+
+```sh
+go build -ldflags "-H=windowsgui -s -w" -o build/openditto.exe .
+```
+
 数据文件：`%APPDATA%/openDitto/openditto.db`（SQLite，MyGo 官方免 cgo 插件，FTS5 已启用）。
 
 ## 架构
