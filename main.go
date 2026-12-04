@@ -216,6 +216,8 @@ func (a *app) row(c *ui.Context, i int) {
 		text, muted = t.AccentText, t.AccentText.Alpha(0.75)
 	}
 	ui.Row(c).Padding(6, 10).Gap(12).AlignItems(ui.Center).Radius(8).Background(bg).Children(func() {
+		// 快速粘贴槽位序号（热键数字），固定宽度保证有无徽标时图标对齐。
+		ui.Text(c, a.quickBadge(i)).FontSize(11).TextColor(muted).Width(12)
 		if clip.Kind == core.KindImage {
 			if b := a.thumbs[clip.ID]; b != nil {
 				ui.Image(c, b).Size(thumbSize, thumbSize)
@@ -230,6 +232,19 @@ func (a *app) row(c *ui.Context, i int) {
 			ui.Text(c, a.subtitle(i)).FontSize(11).TextColor(muted).SingleLine()
 		})
 	})
+}
+
+// quickBadge 返回第 i 条对应的快速粘贴热键数字（1–9，第 10 条为 0），
+// 便于按 Ctrl+Alt+数字 时一眼对应。仅无搜索词且该槽位启用时显示：
+// 搜索会改变顺序、与热键槽位不一致；停用的槽位没有热键。其余返回空串（仍占位对齐）。
+func (a *app) quickBadge(i int) string {
+	if strings.TrimSpace(a.query) != "" || i >= quickCount || a.quick[i] == "" {
+		return ""
+	}
+	if i == quickCount-1 {
+		return "0"
+	}
+	return strconv.Itoa(i + 1)
 }
 
 // preview 返回条目的显示预览；reload 已预计算，

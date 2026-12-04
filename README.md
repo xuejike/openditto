@@ -11,7 +11,7 @@ A cross-platform clipboard manager written in Go, in the spirit of the classic W
 
 - **Clipboard history**: automatically captures text / HTML / images / file lists, preserving the raw multi-format data
 - **Quick paste panel**: a global hotkey summons a frameless frosted-glass panel; type to search, Enter pastes back into the original app; the panel opens on the monitor of the active window (multi-monitor friendly)
-- **Quick paste hotkeys**: `Ctrl+Alt+1`…`Ctrl+Alt+9` and `Ctrl+Alt+0` paste items 1–10 without opening the panel; the order matches the panel with no search (pinned first); each slot can be re-recorded or disabled in Settings
+- **Quick paste hotkeys**: `Ctrl+Alt+1`…`Ctrl+Alt+9` and `Ctrl+Alt+0` paste items 1–10 without opening the panel; the order matches the panel with no search (pinned first); each slot can be re-recorded or disabled in Settings. The panel shows the matching hotkey digit (1–9, 0) before each of the first ten items so you can see at a glance which key to press
 - **Pinyin search**: `nihao` or `nh` finds “你好”, including common polyphonic words (重庆/银行, etc.)
 - **Plain-text paste**: `Ctrl+Enter` pastes without formatting
 - **Organization**: pin (`Ctrl+P`), delete (`Del`), automatic trimming at the capacity limit
