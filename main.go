@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -39,6 +40,31 @@ import (
 //
 //go:embed resources/logo.png
 var logoPNG []byte
+
+// mygoConfigJSON 内嵌打包配置：纯 go build 时 mygo 不注入版本号，
+// 检查更新以此处的 version 字段兜底，保证任何构建方式版本都正确。
+//
+//go:embed mygo.json
+var mygoConfigJSON []byte
+
+// appVersion 返回当前应用版本：优先 mygo 打包注入的版本，否则读内嵌 mygo.json。
+func appVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return versionFromConfig(mygoConfigJSON)
+}
+
+// versionFromConfig 从 mygo.json 内容提取 version 字段；解析失败返回空串。
+func versionFromConfig(data []byte) string {
+	var cfg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return ""
+	}
+	return cfg.Version
+}
 
 const (
 	panelWidth, panelHeight = 680, 480
@@ -1240,7 +1266,7 @@ func (a *app) applyUpdateAuto() {
 func (a *app) checkUpdate(manual bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	r, err := update.Check(ctx, nil, update.DefaultRepo, mygo.App.Version())
+	r, err := update.Check(ctx, nil, update.DefaultRepo, appVersion())
 	if err != nil {
 		log.Printf("检查更新: %v", err)
 		if manual {
