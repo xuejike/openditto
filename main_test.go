@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"openditto/internal/core"
@@ -209,5 +210,23 @@ func TestSettingsShortcutRecordBareKey(t *testing.T) {
 	tt.Key(0, ui.KeyF5)
 	if a.recording || a.shortcut != "F5" {
 		t.Fatalf("F5 应可单独作热键: recording=%v shortcut=%q", a.recording, a.shortcut)
+	}
+}
+
+// 按前台窗口显示器句柄选屏：命中返回该屏，未命中交由调用方退回鼠标选屏。
+func TestDisplayByMonitor(t *testing.T) {
+	ds := []mygo.Display{
+		{ID: 100, WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080}},
+		{ID: 200, WorkArea: mygo.Rectangle{X: 1920, Y: 0, Width: 2560, Height: 1440}},
+	}
+	d, ok := displayByMonitor(ds, 200)
+	if !ok || d.ID != 200 || d.WorkArea.X != 1920 {
+		t.Fatalf("应命中句柄 200 的屏幕: ok=%v d=%+v", ok, d)
+	}
+	if _, ok := displayByMonitor(ds, 999); ok {
+		t.Error("无匹配句柄时应返回 false")
+	}
+	if _, ok := displayByMonitor(nil, 100); ok {
+		t.Error("空列表应返回 false")
 	}
 }

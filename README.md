@@ -6,7 +6,7 @@
 ## 功能（MVP，Windows 先行）
 
 - **剪贴板历史**：自动监听收录文本 / HTML / 图片 / 文件列表，多格式原始数据保留
-- **快速回贴**：全局热键呼出无边框毛玻璃面板，输入即搜，回车粘贴回原应用
+- **快速回贴**：全局热键呼出无边框毛玻璃面板，输入即搜，回车粘贴回原应用；面板弹在活动窗口所在屏幕（多显示器友好）
 - **拼音搜索**：`nihao`、`nh` 也能找到“你好”，覆盖多音字常见词（重庆/银行等）
 - **纯文本粘贴**：`Ctrl+Enter` 去除格式粘贴
 - **组织**：置顶（`Ctrl+P`）、删除（`Del`）、容量上限自动裁剪
@@ -48,12 +48,13 @@ internal/
 ├── core/                # 框架无关核心：Clip 模型、哈希去重、历史服务、拼音索引
 ├── storage/             # core.Repository 的 SQLite 实现
 ├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
-└── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
+├── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
+└── foreground/          # 前台窗口所在显示器（Windows GetForegroundWindow/MonitorFromWindow）
 tools/dbdump/            # 数据库只读检查工具
 ```
 
 核心层不 import MyGo，UI 框架可替换；平台能力（监听/热键/托盘/多格式）由 MyGo 提供，
-唯一手写的平台件是按键注入（`internal/paste`）。
+手写平台件为按键注入（`internal/paste`）与前台窗口选屏（`internal/foreground`）。
 
 ## 路线图
 

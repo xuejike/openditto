@@ -31,6 +31,7 @@ import (
 	"github.com/oneo-me/onevra/source/theme"
 
 	"openditto/internal/core"
+	"openditto/internal/foreground"
 	"openditto/internal/paste"
 	"openditto/internal/storage"
 	"openditto/internal/watcher"
@@ -390,18 +391,39 @@ func (a *app) pasteClip(plain bool) {
 	}()
 }
 
-// show 在指针所在屏幕居中偏上显示面板，清空搜索并聚焦输入框。
+// show 在目标屏幕居中偏上显示面板，清空搜索并聚焦输入框。
 func (a *app) show() {
 	if a.panel == nil {
 		return
 	}
-	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+	d := a.targetDisplay()
 	w, h := a.panel.Size()
 	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
 	a.query = ""
 	a.requestReload()
 	a.input.Focus()
 	a.panel.Show()
+}
+
+// targetDisplay 选面板弹出的屏幕：优先前台窗口（用户正在打字、光标/焦点所在）
+// 的显示器，多显示器下不会跳到鼠标碰巧在的屏；无前台窗口时退回鼠标所在屏。
+func (a *app) targetDisplay() mygo.Display {
+	if mon, ok := foreground.Monitor(); ok {
+		if d, found := displayByMonitor(mygo.Screen.Displays(), mon); found {
+			return d
+		}
+	}
+	return mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+}
+
+// displayByMonitor 按显示器句柄（mygo.Display.ID 即 HMONITOR）找对应屏幕。
+func displayByMonitor(displays []mygo.Display, mon uintptr) (mygo.Display, bool) {
+	for _, d := range displays {
+		if d.ID == int64(mon) {
+			return d, true
+		}
+	}
+	return mygo.Display{}, false
 }
 
 func (a *app) toggle() {
