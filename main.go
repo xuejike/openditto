@@ -86,12 +86,14 @@ type app struct {
 	repo  *storage.Repo
 	watch *watcher.Watcher
 
-	clips  []core.Clip
-	query  string
-	chosen int
-	list   ui.ListState
-	input  ui.Handle
-	thumbs map[int64]*ui.Bitmap
+	clips    []core.Clip
+	previews []string // 与 clips 平行：按显示宽度截断的预览，reload 时预计算
+	subs     []string // 与 clips 平行的副文案，reload 时预计算，避免每帧格式化
+	query    string
+	chosen   int
+	list     ui.ListState
+	input    ui.Handle
+	thumbs   map[int64]*ui.Bitmap
 
 	reloadSeq atomic.Int64
 	quitting  bool
@@ -205,17 +207,79 @@ func (a *app) row(c *ui.Context, i int) {
 			ui.Icon(c, kindIcon(clip.Kind)).FontSize(iconSize).TextColor(muted)
 		}
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Text(c, clip.Preview).TextColor(text).SingleLine()
-			sub := core.RelativeTime(clip.LastUsedAt, time.Now())
-			if clip.UseCount > 1 {
-				sub += fmt.Sprintf(" · 用过 %d 次", clip.UseCount)
-			}
-			if clip.Pinned {
-				sub += " · 已置顶"
-			}
-			ui.Text(c, sub).FontSize(11).TextColor(muted).SingleLine()
+			ui.Text(c, a.preview(i)).TextColor(text).SingleLine()
+			ui.Text(c, a.subtitle(i)).FontSize(11).TextColor(muted).SingleLine()
 		})
 	})
+}
+
+// preview 返回条目的显示预览；reload 已预计算，
+// 测试等直接赋 clips 的场景退回即时截断。
+func (a *app) preview(i int) string {
+	if i < len(a.previews) {
+		return a.previews[i]
+	}
+	return displayPreview(a.clips[i].Preview)
+}
+
+// previewDisplayUnits 是预览显示的宽度预算（半角单位）：
+// 面板 680 DIP 扣除列表/行内边距、图标与间距后约 610 DIP，
+// 默认字号下每半角单位约 6.5 DIP。框架仍会按实际字形宽度做最终 ellipsis。
+const previewDisplayUnits = 94
+
+// displayPreview 按显示宽度截断预览：宽字符（中日韩等）计 2 单位、其他计 1。
+// 完整预览有 120 字符，约三倍于可见长度；SingleLine 文本每帧都会对全文
+// 做 DirectWrite 整形，截掉不可见部分可大幅降低方向键移动时的帧成本。
+func displayPreview(s string) string {
+	units := 0
+	for i, r := range s {
+		w := 1
+		if wideRune(r) {
+			w = 2
+		}
+		if units+w > previewDisplayUnits {
+			return s[:i] + "…"
+		}
+		units += w
+	}
+	return s
+}
+
+// wideRune 报告字符是否占两个半角宽度（CJK/全角等）。
+func wideRune(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115F, // 韩文字母
+		r >= 0x2E80 && r <= 0xA4CF, // CJK 部首、汉字、假名等
+		r >= 0xAC00 && r <= 0xD7A3, // 韩文音节
+		r >= 0xF900 && r <= 0xFAFF, // CJK 兼容表意
+		r >= 0xFE30 && r <= 0xFE4F, // CJK 兼容形式
+		r >= 0xFF00 && r <= 0xFF60, // 全角形式
+		r >= 0xFFE0 && r <= 0xFFE6,
+		r >= 0x20000 && r <= 0x3FFFD: // CJK 扩展
+		return true
+	}
+	return false
+}
+
+// subtitle 返回条目副文案（相对时间/使用次数/置顶）。
+// reload 已批量预计算；测试等直接赋 clips 的场景退回即时计算。
+func (a *app) subtitle(i int) string {
+	if i < len(a.subs) {
+		return a.subs[i]
+	}
+	return clipSubtitle(a.clips[i], time.Now())
+}
+
+// clipSubtitle 生成单条副文案。
+func clipSubtitle(clip core.Clip, now time.Time) string {
+	sub := core.RelativeTime(clip.LastUsedAt, now)
+	if clip.UseCount > 1 {
+		sub += fmt.Sprintf(" · 用过 %d 次", clip.UseCount)
+	}
+	if clip.Pinned {
+		sub += " · 已置顶"
+	}
+	return sub
 }
 
 // keys 按平台拼写快捷键修饰键。
@@ -226,10 +290,19 @@ func keys(s string) string {
 	return strings.NewReplacer("CmdOrCtrl+", "⌘", "Cmd+", "⌘", "Ctrl+", "⌃", "Alt+", "⌥", "Shift+", "⇧").Replace(s)
 }
 
+// choose 移动选中项。目标已在可见范围内时不滚动：
+// ScrollIntoView 会让列表围绕目标行上下各建一屏的行，
+// 每次按键都触发会显著加重帧成本（方向键卡顿的主因之一）。
 func (a *app) choose(i int) {
-	a.chosen = max(0, min(i, len(a.clips)-1))
-	if len(a.clips) > 0 {
-		a.list.ScrollIntoView(a.chosen)
+	if len(a.clips) == 0 {
+		return
+	}
+	i = max(0, min(i, len(a.clips)-1))
+	a.chosen = i
+	a.list.Choose(i)                // 告知列表是应用在选择（清 selKey）；Selected 未绑定时也不影响 chosen
+	first, last := a.list.Visible() // last 为含边界；首帧前返回 0,-1
+	if i < first || i > last {
+		a.list.ScrollIntoView(i)
 	}
 }
 
@@ -261,11 +334,28 @@ func (a *app) reload() {
 			if seq != a.reloadSeq.Load() {
 				return
 			}
-			a.clips = clips
-			a.choose(0)
+			a.setClips(clips)
+			a.chosen = 0
+			a.list.Choose(0)
+			if len(clips) > 0 {
+				a.list.ScrollTo(0, ui.Start) // 新结果从头显示
+			}
 			a.loadThumbs(clips)
 		})
 	}()
+}
+
+// setClips 更新列表数据，并预计算显示文案：
+// 预览按显示宽度截断、副文案批量生成，避免每帧重复整形长文本与格式化时间。
+func (a *app) setClips(clips []core.Clip) {
+	a.clips = clips
+	a.previews = make([]string, len(clips))
+	a.subs = make([]string, len(clips))
+	now := time.Now()
+	for i, c := range clips {
+		a.previews[i] = displayPreview(c.Preview)
+		a.subs[i] = clipSubtitle(c, now)
+	}
 }
 
 // loadThumbs 为图片剪辑异步生成缩略图；nil 占位防止重复解码。
