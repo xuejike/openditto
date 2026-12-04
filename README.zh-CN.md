@@ -44,6 +44,7 @@ go tool mygo dev     # 开发运行（热重载）
 go test ./...        # 无窗口 UI 测试 + 核心/存储测试
 go tool mygo build   # 打包：build/windows-amd64/（含 NSIS 安装包）
 go run ./tools/dbdump  # 开发辅助：查看历史数据库
+go run ./tools/logo    # 再生品牌 logo PNG（-tray 托盘简化版）
 ```
 
 直接构建可执行文件（Windows 必须带 `-H=windowsgui`，否则启动会弹出控制台窗口）：
@@ -71,8 +72,10 @@ internal/
 ├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
 ├── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
 ├── foreground/          # 前台窗口选屏 + 前台抢占激活（GetForegroundWindow/MonitorFromWindow/AttachThreadInput）
-└── i18n/                # 多语言目录、系统语言探测、相对时间/预览本地化
+├── i18n/                # 多语言目录、系统语言探测、相对时间/预览本地化
+└── logo/                # 品牌图形纯 Go 光栅化（全色 + 托盘/模板变体）
 tools/dbdump/            # 数据库只读检查工具
+tools/logo/              # 再生 logo PNG 的 CLI（复用 internal/logo）
 ```
 
 核心层不 import MyGo，UI 框架可替换；平台能力（监听/热键/托盘/多格式）由 MyGo 提供，

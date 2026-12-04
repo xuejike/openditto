@@ -44,6 +44,7 @@ go tool mygo dev     # run in dev mode (hot reload)
 go test ./...        # headless UI tests + core/storage tests
 go tool mygo build   # package: build/windows-amd64/ (incl. NSIS installer)
 go run ./tools/dbdump  # dev helper: inspect the history database
+go run ./tools/logo    # regenerate brand logo PNGs (-tray for the tray variant)
 ```
 
 Building the executable directly (on Windows `-H=windowsgui` is required, otherwise a console window appears at startup):
@@ -70,8 +71,10 @@ internal/
 ├── watcher/             # Clipboard.OnChanged → multi-format normalization → insert
 ├── paste/               # simulate Ctrl+V (Windows keybd_event, pure Go syscall)
 ├── foreground/          # monitor of the foreground window + forced foreground activation (GetForegroundWindow/MonitorFromWindow/AttachThreadInput)
-└── i18n/                # language catalogs, system language detection, relative-time/preview localization
+├── i18n/                # language catalogs, system language detection, relative-time/preview localization
+└── logo/                # pure-Go rasterizer of the brand mark (full-color + tray/template variants)
 tools/dbdump/            # read-only database inspection tool
+tools/logo/              # CLI to regenerate logo PNGs from internal/logo
 ```
 
 The core layer does not import MyGo, so the UI framework is replaceable; platform capabilities (watching/hotkeys/tray/multi-format) come from MyGo. The hand-written platform pieces are key injection (`internal/paste`) and foreground monitor selection / forced activation (`internal/foreground`). Forced activation counters the Windows foreground lock: when a hotkey fires our process is not the foreground one, so a plain `SetForegroundWindow` can fail silently; if the panel never truly activates, "click elsewhere to hide" never triggers. `AttachThreadInput` borrows the foreground thread's input queue to guarantee activation.

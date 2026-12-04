@@ -7,12 +7,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
+	_ "embed"
 	"log"
 	"os"
 	"path/filepath"
@@ -32,10 +28,16 @@ import (
 	"openditto/internal/core"
 	"openditto/internal/foreground"
 	"openditto/internal/i18n"
+	"openditto/internal/logo"
 	"openditto/internal/paste"
 	"openditto/internal/storage"
 	"openditto/internal/watcher"
 )
+
+// logoPNG 是品牌 logo（512），用作窗口/任务栏图标。
+//
+//go:embed resources/logo.png
+var logoPNG []byte
 
 const (
 	panelWidth, panelHeight = 680, 480
@@ -572,6 +574,9 @@ func (a *app) newPanel() *mygo.Window {
 		DisableResize: true,
 		Content:       ui.View(a.view),
 	})
+	if err := w.SetIcon(logoPNG); err != nil {
+		log.Printf("设置面板图标: %v", err)
+	}
 	w.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting {
 			return
@@ -648,6 +653,9 @@ func (a *app) openSettings() {
 		StateKey:  "settings",
 		Content:   ui.View(a.settingsView),
 	})
+	if err := a.settingsWin.SetIcon(logoPNG); err != nil {
+		log.Printf("设置窗口图标: %v", err)
+	}
 	a.settingsWin.OnClose(func(*mygo.CloseEvent) {
 		if a.recording {
 			a.cancelRecording()
@@ -1155,29 +1163,9 @@ func (a *app) buildTrayMenu() *mygo.Menu {
 	})
 }
 
-// trayIcon 画一个剪贴板图形：蓝色（macOS 用黑色模板供系统着色）。
+// trayIcon 返回品牌托盘图标（小尺寸简化版）；macOS 用单色模板供系统着色。
 func trayIcon() []byte {
-	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	ink := color.NRGBA{R: 79, G: 124, B: 255, A: 255}
-	if runtime.GOOS == "darwin" {
-		ink = color.NRGBA{A: 255}
-	}
-	fill := func(x0, y0, x1, y1 int) {
-		draw.Draw(img, image.Rect(x0, y0, x1, y1), image.NewUniform(ink), image.Point{}, draw.Src)
-	}
-	// 板身外框（2px 边）
-	fill(7, 6, 25, 8)
-	fill(7, 26, 25, 28)
-	fill(7, 6, 9, 28)
-	fill(23, 6, 25, 28)
-	// 顶部夹子
-	fill(12, 3, 20, 9)
-	// 两条内容线
-	fill(11, 13, 21, 15)
-	fill(11, 18, 21, 20)
-	var b bytes.Buffer
-	_ = png.Encode(&b, img)
-	return b.Bytes()
+	return logo.TrayPNG(32, runtime.GOOS == "darwin")
 }
 
 func main() {
