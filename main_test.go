@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -82,5 +83,131 @@ func TestPanelSearchAndEscape(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if a.query != "" {
 		t.Errorf("Esc 应清空搜索词, query=%q", a.query)
+	}
+}
+
+// newSettingsApp 构造无窗口测试用的设置页状态。
+func newSettingsApp() *app {
+	a := newTestApp()
+	a.shortcut = "Alt+Shift+Space"
+	a.capacity, a.appliedCapacity = 500, 500
+	return a
+}
+
+// fakeShortcuts 记录热键注册/注销/持久化调用，可模拟注册失败。
+type fakeShortcuts struct {
+	registered   []string
+	unregistered []string
+	saved        [][2]string
+	fail         bool
+}
+
+func (f *fakeShortcuts) install(a *app) {
+	a.registerFn = func(acc string) error {
+		if f.fail {
+			return errors.New("快捷键被占用")
+		}
+		f.registered = append(f.registered, acc)
+		return nil
+	}
+	a.unregisterFn = func(acc string) { f.unregistered = append(f.unregistered, acc) }
+	a.saveFn = func(k, v string) { f.saved = append(f.saved, [2]string{k, v}) }
+}
+
+// 录制新热键：注销旧键、注册新键、持久化并更新显示。
+func TestSettingsShortcutRecord(t *testing.T) {
+	a := newSettingsApp()
+	f := &fakeShortcuts{}
+	f.install(a)
+	tt := ui.NewTester(a.settingsView, 420, 460)
+
+	if err := tt.Click("修改"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.recording {
+		t.Fatal("点击修改后应进入录制状态")
+	}
+	if len(f.unregistered) != 1 || f.unregistered[0] != "Alt+Shift+Space" {
+		t.Fatalf("录制开始应注销旧热键: %v", f.unregistered)
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyV)
+	if a.recording {
+		t.Fatal("录制成功后应退出录制状态")
+	}
+	if a.shortcut != "Ctrl+Alt+V" {
+		t.Fatalf("shortcut=%q, want Ctrl+Alt+V", a.shortcut)
+	}
+	if len(f.registered) != 1 || f.registered[0] != "Ctrl+Alt+V" {
+		t.Fatalf("应注册新热键: %v", f.registered)
+	}
+	if len(f.saved) != 1 || f.saved[0] != [2]string{"shortcut", "Ctrl+Alt+V"} {
+		t.Fatalf("应持久化新热键: %v", f.saved)
+	}
+	if !tt.HasText("Ctrl+Alt+V") {
+		t.Errorf("设置页应显示新热键，现有 %q", tt.Texts())
+	}
+}
+
+// 注册失败（被占用）：保持录制、提示错误、原热键不变。
+func TestSettingsShortcutRecordConflict(t *testing.T) {
+	a := newSettingsApp()
+	f := &fakeShortcuts{fail: true}
+	f.install(a)
+	tt := ui.NewTester(a.settingsView, 420, 460)
+
+	if err := tt.Click("修改"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyV)
+	if !a.recording {
+		t.Fatal("注册失败应留在录制状态供重试")
+	}
+	if a.shortcut != "Alt+Shift+Space" {
+		t.Fatalf("注册失败不应改动热键: %q", a.shortcut)
+	}
+	if !tt.HasText("该组合不可用（可能被系统或其他程序占用），请换一个") {
+		t.Errorf("应显示占用提示，现有 %q", tt.Texts())
+	}
+}
+
+// Esc 取消录制：恢复原热键。
+func TestSettingsShortcutRecordCancel(t *testing.T) {
+	a := newSettingsApp()
+	f := &fakeShortcuts{}
+	f.install(a)
+	tt := ui.NewTester(a.settingsView, 420, 460)
+
+	if err := tt.Click("修改"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.recording {
+		t.Fatal("Esc 应取消录制")
+	}
+	if a.shortcut != "Alt+Shift+Space" {
+		t.Fatalf("取消不应改动热键: %q", a.shortcut)
+	}
+	if len(f.registered) != 1 || f.registered[0] != "Alt+Shift+Space" {
+		t.Fatalf("取消后应恢复注册原热键: %v", f.registered)
+	}
+}
+
+// 裸字母不接受；F1-F12 可单独作热键。
+func TestSettingsShortcutRecordBareKey(t *testing.T) {
+	a := newSettingsApp()
+	f := &fakeShortcuts{}
+	f.install(a)
+	tt := ui.NewTester(a.settingsView, 420, 460)
+
+	if err := tt.Click("修改"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyV)
+	if !a.recording || a.shortcut != "Alt+Shift+Space" {
+		t.Fatalf("裸字母不应被接受: recording=%v shortcut=%q", a.recording, a.shortcut)
+	}
+	tt.Key(0, ui.KeyF5)
+	if a.recording || a.shortcut != "F5" {
+		t.Fatalf("F5 应可单独作热键: recording=%v shortcut=%q", a.recording, a.shortcut)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -74,7 +75,11 @@ type app struct {
 	panel       *mygo.Window
 	settingsWin *mygo.Window
 	tray        *mygo.Tray
+	trayShow    *mygo.MenuItem // 托盘“显示剪贴板”项，热键变更后同步加速器
 	shortcut    string
+	recording   bool      // 设置页正在录制新热键
+	shortcutErr string    // 最近一次录制失败的原因
+	recFocus    ui.Handle // 录制框焦点
 
 	hist  *core.History
 	repo  *storage.Repo
@@ -91,8 +96,11 @@ type app struct {
 	quitting  bool
 
 	// 依赖注入，便于 ui.Tester 无窗口测试。
-	pasteFn  func(plain bool)
-	reloadFn func()
+	pasteFn      func(plain bool)
+	reloadFn     func()
+	registerFn   func(acc string) error // 试注册全局热键
+	unregisterFn func(acc string)       // 注销全局热键
+	saveFn       func(key, val string)  // 异步持久化设置
 
 	// 设置页状态：applied* 记录已生效值，用于识别用户改动。
 	capacity        float64
@@ -417,13 +425,24 @@ func (a *app) openSettings() {
 	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "openDitto 设置",
 		Width:     420,
-		Height:    400,
+		Height:    460,
 		MinWidth:  380,
-		MinHeight: 360,
+		MinHeight: 420,
 		StateKey:  "settings",
 		Content:   ui.View(a.settingsView),
 	})
-	a.settingsWin.OnClose(func(*mygo.CloseEvent) { a.settingsWin = nil })
+	a.settingsWin.OnClose(func(*mygo.CloseEvent) {
+		if a.recording {
+			a.cancelRecording()
+		}
+		a.settingsWin = nil
+	})
+	// 录制中失去焦点（点了别的窗口）即放弃，恢复原热键。
+	a.settingsWin.OnBlur(func() {
+		if a.recording {
+			a.cancelRecording()
+		}
+	})
 }
 
 // settingsView 用 Onevra 组件构建设置页。
@@ -444,11 +463,206 @@ func (a *app) settingsView(c *ui.Context) {
 		if a.openAtLogin != a.appliedLogin {
 			a.applyLogin()
 		}
-		components.Text(c, "全局快捷键："+keys(a.shortcut)).TextColor(t.TextMuted)
+		ui.Column(c).Gap(6).Children(func() {
+			components.Text(c, "全局快捷键").TextColor(t.TextMuted)
+			if a.recording {
+				a.recordShortcut(c)
+			} else {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					components.Text(c, keys(a.shortcut)).Bold()
+					if components.Button(c, "修改", components.ButtonOutline).Clicked() {
+						a.startRecording()
+					}
+				})
+			}
+			if a.shortcutErr != "" {
+				components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
+			}
+		})
 		if components.Button(c, "清空剪贴板历史", components.ButtonOutline).Clicked() {
 			go a.confirmClear()
 		}
 	})
+}
+
+// recordShortcut 绘制录制框并捕获按键：按下带修饰键的组合即试注册，
+// 成功则生效并持久化；Esc 取消。视图每帧读取按住的键，键变化自动重绘。
+func (a *app) recordShortcut(c *ui.Context) {
+	t := c.Theme()
+	mods := c.Modifiers()
+	held := c.KeysDown()
+	hint := "按下新的快捷键组合"
+	if len(held) > 0 {
+		if name := accKeyName(held[len(held)-1]); name != "" {
+			hint = accString(mods, name)
+		}
+	} else if mods != 0 {
+		hint = modsString(mods) + "+…"
+	}
+	ui.Row(c).Padding(10, 12).Gap(8).AlignItems(ui.Center).Radius(8).
+		Border(1, t.Accent).Background(t.Surface).Focusable().Bind(&a.recFocus).Children(func() {
+		ui.Text(c, hint).Grow(1)
+		ui.Text(c, "Esc 取消").FontSize(11).TextColor(t.TextMuted)
+	})
+	ui.Text(c, "需包含 Ctrl/Alt/Shift/Win 修饰键，F1-F12 可单独使用").FontSize(11).TextColor(t.TextMuted)
+
+	if mods == 0 && slices.Contains(held, ui.KeyEscape) {
+		a.cancelRecording()
+		return
+	}
+	if len(held) == 0 || a.registerFn == nil {
+		return
+	}
+	key := held[len(held)-1]
+	name := accKeyName(key)
+	if name == "" {
+		return
+	}
+	if mods == 0 && !(key >= ui.KeyF1 && key <= ui.KeyF12) {
+		return // 裸字母/数字等不接受，避免影响正常输入
+	}
+	acc := accString(mods, name)
+	if err := a.registerFn(acc); err != nil {
+		log.Printf("注册快捷键 %s: %v", acc, err)
+		a.shortcutErr = "该组合不可用（可能被系统或其他程序占用），请换一个"
+		return
+	}
+	old := a.shortcut
+	a.shortcut = acc
+	a.shortcutErr = ""
+	a.recording = false
+	if old != "" && old != acc && a.unregisterFn != nil {
+		a.unregisterFn(old)
+	}
+	if a.trayShow != nil {
+		a.trayShow.SetAccelerator(acc)
+	}
+	if a.saveFn != nil {
+		a.saveFn("shortcut", acc)
+	}
+	if a.settingsWin != nil {
+		a.settingsWin.Update(func() {}) // 录制框已撤下，请求重绘
+	}
+}
+
+// startRecording 进入热键录制：先注销当前热键，让用户能重录同一组合；
+// 取消或关闭窗口时恢复。
+func (a *app) startRecording() {
+	if a.shortcut != "" && a.unregisterFn != nil {
+		a.unregisterFn(a.shortcut)
+	}
+	a.shortcutErr = ""
+	a.recording = true
+	a.recFocus.Focus() // 先请求焦点，录制框构建后生效
+}
+
+// cancelRecording 放弃录制，恢复原热键。
+func (a *app) cancelRecording() {
+	a.recording = false
+	a.shortcutErr = ""
+	if a.shortcut != "" && a.registerFn != nil {
+		if err := a.registerFn(a.shortcut); err != nil {
+			log.Printf("恢复快捷键 %s: %v", a.shortcut, err)
+		}
+	}
+	if a.settingsWin != nil {
+		a.settingsWin.Update(func() {})
+	}
+}
+
+// accKeyName 把按键写成加速器名称；不能作热键的键返回空串。
+func accKeyName(k ui.Key) string {
+	switch {
+	case k >= ui.KeyA && k <= ui.KeyZ:
+		return string(rune('A' + k - ui.KeyA))
+	case k >= ui.Key0 && k <= ui.Key9:
+		return string(rune('0' + k - ui.Key0))
+	case k >= ui.KeyF1 && k <= ui.KeyF12:
+		return "F" + strconv.Itoa(int(k-ui.KeyF1)+1)
+	}
+	switch k {
+	case ui.KeyEnter:
+		return "Enter"
+	case ui.KeyTab:
+		return "Tab"
+	case ui.KeySpace:
+		return "Space"
+	case ui.KeyBackspace:
+		return "Backspace"
+	case ui.KeyDelete:
+		return "Delete"
+	case ui.KeyInsert:
+		return "Insert"
+	case ui.KeyHome:
+		return "Home"
+	case ui.KeyEnd:
+		return "End"
+	case ui.KeyPageUp:
+		return "PageUp"
+	case ui.KeyPageDown:
+		return "PageDown"
+	case ui.KeyLeft:
+		return "Left"
+	case ui.KeyRight:
+		return "Right"
+	case ui.KeyUp:
+		return "Up"
+	case ui.KeyDown:
+		return "Down"
+	case ui.KeyMinus:
+		return "-"
+	case ui.KeyEqual:
+		return "="
+	case ui.KeyComma:
+		return ","
+	case ui.KeyPeriod:
+		return "."
+	case ui.KeySlash:
+		return "/"
+	case ui.KeySemicolon:
+		return ";"
+	case ui.KeyQuote:
+		return "'"
+	case ui.KeyBracketLeft:
+		return "["
+	case ui.KeyBracketRight:
+		return "]"
+	case ui.KeyBackslash:
+		return "\\"
+	case ui.KeyBackquote:
+		return "`"
+	}
+	return ""
+}
+
+// modsString 按 Ctrl+Alt+Shift+Win 顺序拼写修饰键。
+func modsString(m ui.Modifiers) string {
+	var parts []string
+	if m&ui.Ctrl != 0 {
+		parts = append(parts, "Ctrl")
+	}
+	if m&ui.Alt != 0 {
+		parts = append(parts, "Alt")
+	}
+	if m&ui.Shift != 0 {
+		parts = append(parts, "Shift")
+	}
+	if m&ui.Super != 0 {
+		if runtime.GOOS == "darwin" {
+			parts = append(parts, "Cmd")
+		} else {
+			parts = append(parts, "Win")
+		}
+	}
+	return strings.Join(parts, "+")
+}
+
+// accString 把修饰键与键名拼成加速器字符串。
+func accString(m ui.Modifiers, name string) string {
+	if m == 0 {
+		return name
+	}
+	return modsString(m) + "+" + name
 }
 
 // applyCapacity 应用容量改动并持久化。
@@ -526,6 +740,15 @@ func (a *app) ready() {
 	a.thumbs = map[int64]*ui.Bitmap{}
 	a.pasteFn = a.pasteClip
 	a.reloadFn = a.reload
+	a.registerFn = func(acc string) error { return mygo.GlobalShortcut.Register(acc, a.toggle) }
+	a.unregisterFn = mygo.GlobalShortcut.Unregister
+	a.saveFn = func(key, val string) {
+		go func() {
+			if err := a.hist.SaveSetting(context.Background(), key, val); err != nil {
+				log.Print(err)
+			}
+		}()
+	}
 
 	a.panel = mygo.NewWindow(mygo.WindowOptions{
 		Title:         "openDitto",
@@ -560,7 +783,7 @@ func (a *app) ready() {
 		if s == "" {
 			continue
 		}
-		if err := mygo.GlobalShortcut.Register(s, a.toggle); err == nil {
+		if err := a.registerFn(s); err == nil {
 			a.shortcut = s
 			break
 		} else {
@@ -580,8 +803,9 @@ func (a *app) setUpTray() {
 		log.Print("no tray icon: ", err)
 		return
 	}
+	a.trayShow = &mygo.MenuItem{Label: "显示剪贴板", Accelerator: a.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }}
 	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "显示剪贴板", Accelerator: a.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }},
+		a.trayShow,
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		{Label: "开机自动启动", Type: mygo.MenuItemCheckbox, ID: "login", Checked: mygo.App.OpenAtLogin(),
