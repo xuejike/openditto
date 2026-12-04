@@ -139,6 +139,7 @@ type app struct {
 	tagEditing      bool   // 面板正在编辑所选条目标签
 	tagDraft        string // 标签编辑草稿（逗号分隔）
 	tagInput        ui.Handle
+	panelScale      float64 // 面板当前所在屏缩放；跨缩放屏唤醒时重建面板避免拉伸旧位图
 }
 
 // view 构建快捷面板：搜索框 + 虚拟化历史列表 + 底部提示。
@@ -635,6 +636,13 @@ func slotKey(slot int) string {
 // newPanel 创建剪贴板面板：无边框毛玻璃、置顶工具窗口。
 // Esc/Alt-F4 关闭改为隐藏；失去焦点（点了别的窗口）自动隐藏。
 func (a *app) newPanel() *mygo.Window {
+	return a.newPanelAt(mygo.Screen.Displays()[0])
+}
+
+// newPanelAt 在指定屏幕创建面板：创建时即落在该屏 DPI（initialWindowBounds
+// 按目标屏换算像素），首帧 cloaked 直到内容画好才揭示，避免跨屏拉伸旧位图。
+func (a *app) newPanelAt(d mygo.Display) *mygo.Window {
+	a.panelScale = d.ScaleFactor
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:         "openDitto",
 		Panel:         true,
@@ -643,6 +651,8 @@ func (a *app) newPanel() *mygo.Window {
 		Transparent:   true,
 		Vibrancy:      mygo.VibrancyGlass,
 		CornerRadius:  16,
+		X:             d.WorkArea.X + (d.WorkArea.Width-panelWidth)/2,
+		Y:             d.WorkArea.Y + (d.WorkArea.Height-panelHeight)/3,
 		Width:         panelWidth,
 		Height:        panelHeight,
 		DisableResize: true,
@@ -668,12 +678,19 @@ func (a *app) show() {
 		return
 	}
 	d := a.targetDisplay()
-	// 隐藏态先移到目标屏，并按目标屏 DIP 复位尺寸。
-	// 跨不同缩放的屏幕时，若沿用旧屏 DIP 尺寸做换算，SetPosition 会把
-	// 旧尺寸按目标屏 DPI 重解释，首帧比例错乱、待 DPI 变更 settled 才跳回正常。
-	// 用固定的 panelWidth/panelHeight（DIP）显式 SetSize 消除该换算误差。
-	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-panelWidth)/2, d.WorkArea.Y+(d.WorkArea.Height-panelHeight)/3)
-	a.panel.SetSize(panelWidth, panelHeight)
+	x := d.WorkArea.X + (d.WorkArea.Width-panelWidth)/2
+	y := d.WorkArea.Y + (d.WorkArea.Height-panelHeight)/3
+	if d.ScaleFactor != a.panelScale {
+		// 跨不同缩放的屏幕：移动已揭示的窗口时 DWM 会先把旧 DPI 的位图拉伸到
+		// 新尺寸一帧（比例不协调、卡一下才正常）。改为在目标屏直接重建面板，
+		// 创建即落在目标屏 DPI，首帧 cloaked 直到画好才揭示，无拉伸帧。
+		old := a.panel
+		a.panel = a.newPanelAt(d)
+		old.Destroy()
+	} else {
+		// 同缩放屏：一次性 SetBounds 原子地移动+复位尺寸，避免分两步换算。
+		a.panel.SetBounds(mygo.Rectangle{X: x, Y: y, Width: panelWidth, Height: panelHeight})
+	}
 	a.query = ""
 	a.requestReload()
 	// 下一主循环回合再显示+抢占前台：让跨屏 DPI 变更与内容重排在隐藏态完成，
