@@ -2,6 +2,8 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+<img src="resources/logo.png" alt="openDitto logo" width="96">
+
 A cross-platform clipboard manager written in Go, in the spirit of the classic Windows tool Ditto.
 **Pure Go, zero cgo**: built on the [MyGo](https://github.com/egoist/mygo) native UI framework (GPU-rendered, no WebView) and the [Onevra](https://github.com/oneo-me/onevra) component library; ships as a single binary.
 

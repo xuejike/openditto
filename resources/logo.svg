@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5B8CFF"/>
+      <stop offset="1" stop-color="#3D63E8"/>
+    </linearGradient>
+  </defs>
+  <!-- 圆角蓝色 tile -->
+  <rect x="32" y="32" width="448" height="448" rx="96" fill="url(#tile)"/>
+  <!-- 偏移的半透明第二页：呼应 Ditto = 再复制一次 -->
+  <rect x="186" y="186" width="200" height="240" rx="22" fill="#FFFFFF" opacity="0.35"/>
+  <!-- 主剪贴板板身 -->
+  <rect x="146" y="150" width="200" height="240" rx="22" fill="#FFFFFF"/>
+  <!-- 顶部夹子 -->
+  <rect x="206" y="126" width="80" height="44" rx="14" fill="#FFFFFF"/>
+  <rect x="226" y="140" width="40" height="16" rx="8" fill="url(#tile)"/>
+  <!-- 内容线 -->
+  <rect x="176" y="210" width="140" height="14" rx="7" fill="#4F7CFF"/>
+  <rect x="176" y="246" width="140" height="14" rx="7" fill="#4F7CFF"/>
+  <rect x="176" y="282" width="96" height="14" rx="7" fill="#4F7CFF"/>
+</svg>

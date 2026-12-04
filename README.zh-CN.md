@@ -2,6 +2,8 @@
 
 [English](README.md) | **简体中文**
 
+<img src="resources/logo.png" alt="openDitto logo" width="96">
+
 基于 Go 的跨平台剪贴板管理器，对标 Windows 经典工具 Ditto。
 **纯 Go、零 cgo**：使用 [MyGo](https://github.com/egoist/mygo) 原生 UI 框架（GPU 自绘，无 WebView）+ [Onevra](https://github.com/oneo-me/onevra) 组件库，单二进制分发。
 
