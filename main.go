@@ -845,10 +845,16 @@ func (a *app) settingsKeys(c *ui.Context) {
 	})
 }
 
-// settingsIgnore 忽略规则 tab：规则列表 + 新增输入。
+// settingsIgnore 忽略规则 tab：填写说明 + 规则列表 + 新增输入。
 func (a *app) settingsIgnore(c *ui.Context) {
 	t := c.Theme()
 	ui.Text(c, i18n.T("settings.ignoreHint")).FontSize(11).TextColor(t.TextMuted)
+	// 填写说明：规则是子串片段、不区分大小写、一次一条，附示例降低理解成本。
+	ui.Column(c).Padding(10).Gap(4).Radius(8).Background(t.Surface).Children(func() {
+		ui.Text(c, i18n.T("settings.ignoreHelp1")).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("settings.ignoreHelp2")).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("settings.ignoreExamples")).FontSize(11).TextColor(t.TextMuted)
+	})
 	for i, rule := range a.ignore {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			components.Text(c, rule).Grow(1).SingleLine()

@@ -33,10 +33,13 @@ func TestSettingsTabs(t *testing.T) {
 		t.Fatalf("快捷键 tab 不应含语言，现有 %q", tt.Texts())
 	}
 
-	// 忽略 tab：有忽略提示与新增输入。
+	// 忽略 tab：有忽略提示、填写说明与新增输入。
 	tt.Click(i18n.T("settings.ignore"))
 	if !tt.HasText(i18n.T("settings.ignoreHint")) {
 		t.Fatalf("忽略 tab 应含提示，现有 %q", tt.Texts())
+	}
+	if !tt.HasText(i18n.T("settings.ignoreHelp1")) || !tt.HasText(i18n.T("settings.ignoreExamples")) {
+		t.Fatalf("忽略 tab 应含填写说明与示例，现有 %q", tt.Texts())
 	}
 	if tt.HasText(i18n.T("settings.quick")) {
 		t.Fatalf("忽略 tab 不应含快捷键，现有 %q", tt.Texts())
