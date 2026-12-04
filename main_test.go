@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"openditto/internal/core"
+	"openditto/internal/i18n"
 )
 
 // newTestApp 构造无窗口测试用的面板状态。
@@ -121,6 +122,9 @@ func TestSettingsShortcutRecord(t *testing.T) {
 	f := &fakeShortcuts{}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 460)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("修改"); err != nil {
 		t.Fatal(err)
@@ -155,6 +159,9 @@ func TestSettingsShortcutRecordConflict(t *testing.T) {
 	f := &fakeShortcuts{fail: true}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 460)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("修改"); err != nil {
 		t.Fatal(err)
@@ -177,6 +184,9 @@ func TestSettingsShortcutRecordCancel(t *testing.T) {
 	f := &fakeShortcuts{}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 460)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("修改"); err != nil {
 		t.Fatal(err)
@@ -199,6 +209,9 @@ func TestSettingsShortcutRecordBareKey(t *testing.T) {
 	f := &fakeShortcuts{}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 460)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("修改"); err != nil {
 		t.Fatal(err)

@@ -130,6 +130,7 @@ type app struct {
 	appliedLogin    bool
 	langIndex       int // 语言选择：0 跟随系统，1 简体中文，2 英语
 	appliedLang     int
+	settingsTab     int  // 设置页当前 tab：0 通用，1 快捷键，2 忽略规则
 	restoreClip     bool // 粘贴后恢复剪贴板
 	appliedRestore  bool
 	ignore          core.IgnoreRules // 忽略规则（镜像 watcher，供设置页展示）
@@ -743,103 +744,127 @@ func (a *app) openSettings() {
 	})
 }
 
-// settingsView 用 Onevra 组件构建设置页；内容较高，用滚动容器承载。
+// settingsView 设置页：顶部分 tab（通用/快捷键/忽略规则），
+// 各 tab 内容独立滚动，避免所有设置堆叠成一长列。
 func (a *app) settingsView(c *ui.Context) {
 	theme.Apply(c)
-	t := c.Theme()
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).Padding(24).Gap(18).Children(func() {
+	ui.Column(c).Fill().Children(func() {
+		ui.Column(c).Padding(16, 24).Gap(12).Children(func() {
 			components.Text(c, i18n.T("settings.title")).FontSize(20).Bold()
-			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, i18n.T("settings.language")).TextColor(t.TextMuted)
-				components.Tabs(c, &a.langIndex, components.TabsSegmented,
-					i18n.T("settings.langAuto"), i18n.T("settings.langZh"), i18n.T("settings.langEn"))
-				if a.langIndex != a.appliedLang {
-					a.applyLanguage()
+			components.Tabs(c, &a.settingsTab, components.TabsUnderline,
+				i18n.T("settings.tabGeneral"), i18n.T("settings.tabKeys"), i18n.T("settings.ignore"))
+		})
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(24).Gap(18).Children(func() {
+				switch a.settingsTab {
+				case 1:
+					a.settingsKeys(c)
+				case 2:
+					a.settingsIgnore(c)
+				default:
+					a.settingsGeneral(c)
 				}
 			})
-			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, i18n.T("settings.capacity")).TextColor(t.TextMuted)
-				ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
-				ni.Width(200)
-				if ni.Changed() {
-					a.applyCapacity()
-				}
-			})
-			// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
-			// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				components.Switch(c, &a.openAtLogin, i18n.T("settings.login"), components.SwitchOptions{HideLabel: true})
-				if components.Text(c, i18n.T("settings.login")).Cursor(ui.CursorPointer).Clicked() {
-					a.openAtLogin = !a.openAtLogin
-				}
-			})
-			if a.openAtLogin != a.appliedLogin {
-				a.applyLogin()
-			}
-			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, i18n.T("settings.shortcut")).TextColor(t.TextMuted)
-				if a.recording && a.recSlot < 0 {
-					a.recorderRow(c)
-					ui.Text(c, i18n.T("settings.shortcutHint")).FontSize(11).TextColor(t.TextMuted)
-					if a.shortcutErr != "" {
-						components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
-					}
-				} else {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						components.Text(c, keys(a.shortcut)).Bold()
-						if components.Button(c, i18n.T("settings.change"), components.ButtonOutline).Clicked() {
-							a.startRecording(-1)
-						}
-					})
-				}
-			})
-			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, i18n.T("settings.quick")).TextColor(t.TextMuted)
-				ui.Text(c, i18n.T("settings.quickHint")).FontSize(11).TextColor(t.TextMuted)
-				for i := 0; i < quickCount; i++ {
-					a.quickRow(c, i)
-				}
-			})
-			// 粘贴后恢复剪贴板开关（标签可点击，同自启开关）。
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				components.Switch(c, &a.restoreClip, i18n.T("settings.restore"), components.SwitchOptions{HideLabel: true})
-				if components.Text(c, i18n.T("settings.restore")).Cursor(ui.CursorPointer).Clicked() {
-					a.restoreClip = !a.restoreClip
-				}
-			})
-			if a.restoreClip != a.appliedRestore {
-				a.applyRestore()
-			}
-			// 忽略规则：命中任一规则的内容不收录。
-			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, i18n.T("settings.ignore")).TextColor(t.TextMuted)
-				ui.Text(c, i18n.T("settings.ignoreHint")).FontSize(11).TextColor(t.TextMuted)
-				for i, rule := range a.ignore {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						components.Text(c, rule).Grow(1).SingleLine()
-						if components.Button(c, i18n.T("settings.ignoreRemove"), components.ButtonOutline).
-							Label(i18n.T("settings.ignoreRemoveItem", i+1)).Clicked() {
-							a.removeIgnore(i)
-						}
-					})
-				}
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInputBase(c, &a.ignoreDraft).Bind(&a.ignoreInput).Grow(1).
-						Placeholder(i18n.T("settings.ignorePlaceholder")).Label(i18n.T("settings.ignorePlaceholder"))
-					if components.Button(c, i18n.T("settings.ignoreAdd"), components.ButtonOutline).Clicked() {
-						a.addIgnore()
-					}
-				})
-			})
-			if components.Button(c, i18n.T("settings.clear"), components.ButtonOutline).Clicked() {
-				go a.confirmClear()
-			}
 		})
 	})
 	if a.recording {
 		a.captureRecording(c)
 	}
+}
+
+// settingsGeneral 通用 tab：语言、历史容量、开机自启、恢复剪贴板、清空历史。
+func (a *app) settingsGeneral(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Gap(6).Children(func() {
+		components.Text(c, i18n.T("settings.language")).TextColor(t.TextMuted)
+		components.Tabs(c, &a.langIndex, components.TabsSegmented,
+			i18n.T("settings.langAuto"), i18n.T("settings.langZh"), i18n.T("settings.langEn"))
+		if a.langIndex != a.appliedLang {
+			a.applyLanguage()
+		}
+	})
+	ui.Column(c).Gap(6).Children(func() {
+		components.Text(c, i18n.T("settings.capacity")).TextColor(t.TextMuted)
+		ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
+		ni.Width(200)
+		if ni.Changed() {
+			a.applyCapacity()
+		}
+	})
+	// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
+	// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
+	ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		components.Switch(c, &a.openAtLogin, i18n.T("settings.login"), components.SwitchOptions{HideLabel: true})
+		if components.Text(c, i18n.T("settings.login")).Cursor(ui.CursorPointer).Clicked() {
+			a.openAtLogin = !a.openAtLogin
+		}
+	})
+	if a.openAtLogin != a.appliedLogin {
+		a.applyLogin()
+	}
+	ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		components.Switch(c, &a.restoreClip, i18n.T("settings.restore"), components.SwitchOptions{HideLabel: true})
+		if components.Text(c, i18n.T("settings.restore")).Cursor(ui.CursorPointer).Clicked() {
+			a.restoreClip = !a.restoreClip
+		}
+	})
+	if a.restoreClip != a.appliedRestore {
+		a.applyRestore()
+	}
+	if components.Button(c, i18n.T("settings.clear"), components.ButtonOutline).Clicked() {
+		go a.confirmClear()
+	}
+}
+
+// settingsKeys 快捷键 tab：主热键 + 快速粘贴 10 槽位。
+func (a *app) settingsKeys(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Gap(6).Children(func() {
+		components.Text(c, i18n.T("settings.shortcut")).TextColor(t.TextMuted)
+		if a.recording && a.recSlot < 0 {
+			a.recorderRow(c)
+			ui.Text(c, i18n.T("settings.shortcutHint")).FontSize(11).TextColor(t.TextMuted)
+			if a.shortcutErr != "" {
+				components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
+			}
+		} else {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				components.Text(c, keys(a.shortcut)).Bold()
+				if components.Button(c, i18n.T("settings.change"), components.ButtonOutline).Clicked() {
+					a.startRecording(-1)
+				}
+			})
+		}
+	})
+	ui.Column(c).Gap(6).Children(func() {
+		components.Text(c, i18n.T("settings.quick")).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("settings.quickHint")).FontSize(11).TextColor(t.TextMuted)
+		for i := 0; i < quickCount; i++ {
+			a.quickRow(c, i)
+		}
+	})
+}
+
+// settingsIgnore 忽略规则 tab：规则列表 + 新增输入。
+func (a *app) settingsIgnore(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, i18n.T("settings.ignoreHint")).FontSize(11).TextColor(t.TextMuted)
+	for i, rule := range a.ignore {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			components.Text(c, rule).Grow(1).SingleLine()
+			if components.Button(c, i18n.T("settings.ignoreRemove"), components.ButtonOutline).
+				Label(i18n.T("settings.ignoreRemoveItem", i+1)).Clicked() {
+				a.removeIgnore(i)
+			}
+		})
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.TextInputBase(c, &a.ignoreDraft).Bind(&a.ignoreInput).Grow(1).
+			Placeholder(i18n.T("settings.ignorePlaceholder")).Label(i18n.T("settings.ignorePlaceholder"))
+		if components.Button(c, i18n.T("settings.ignoreAdd"), components.ButtonOutline).Clicked() {
+			a.addIgnore()
+		}
+	})
 }
 
 // quickRow 绘制第 i+1 条快速粘贴的热键行：序号 + 当前组合/录制框 + 修改/停用。

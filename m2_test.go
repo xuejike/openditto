@@ -59,6 +59,9 @@ func TestIgnoreSettings(t *testing.T) {
 	f.install(a)
 	a.reloadFn = func() {}
 	tt := ui.NewTester(a.settingsView, 420, 1200)
+	if err := tt.Click(i18n.T("settings.ignore")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click(i18n.T("settings.ignorePlaceholder")); err != nil {
 		t.Fatal(err)

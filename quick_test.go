@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"openditto/internal/core"
+	"openditto/internal/i18n"
 	"openditto/internal/storage"
 )
 
@@ -91,6 +92,9 @@ func TestQuickSlotRecord(t *testing.T) {
 	f := &fakeShortcuts{}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 900)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("修改第2条"); err != nil {
 		t.Fatal(err)
@@ -124,6 +128,9 @@ func TestQuickSlotDisable(t *testing.T) {
 	f := &fakeShortcuts{}
 	f.install(a)
 	tt := ui.NewTester(a.settingsView, 420, 900)
+	if err := tt.Click(i18n.T("settings.tabKeys")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := tt.Click("停用第3条"); err != nil {
 		t.Fatal(err)
