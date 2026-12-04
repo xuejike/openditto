@@ -1,95 +1,92 @@
 # openDitto
 
-基于 Go 的跨平台剪贴板管理器，对标 Windows 经典工具 Ditto。
-**纯 Go、零 cgo**：使用 [MyGo](https://github.com/egoist/mygo) 原生 UI 框架（GPU 自绘，无 WebView）+ [Onevra](https://github.com/oneo-me/onevra) 组件库，单二进制分发。
+**English** | [简体中文](README.zh-CN.md)
 
-## 功能（MVP，Windows 先行）
+A cross-platform clipboard manager written in Go, in the spirit of the classic Windows tool Ditto.
+**Pure Go, zero cgo**: built on the [MyGo](https://github.com/egoist/mygo) native UI framework (GPU-rendered, no WebView) and the [Onevra](https://github.com/oneo-me/onevra) component library; ships as a single binary.
 
-- **剪贴板历史**：自动监听收录文本 / HTML / 图片 / 文件列表，多格式原始数据保留
-- **快速回贴**：全局热键呼出无边框毛玻璃面板，输入即搜，回车粘贴回原应用；面板弹在活动窗口所在屏幕（多显示器友好）
-- **快速粘贴**：`Ctrl+Alt+1`…`Ctrl+Alt+9`、`Ctrl+Alt+0` 不打开面板直接回贴第 1–10 条；顺序与面板无搜索时一致（置顶优先），每个槽位可在设置页单独录制或停用
-- **拼音搜索**：`nihao`、`nh` 也能找到“你好”，覆盖多音字常见词（重庆/银行等）
-- **纯文本粘贴**：`Ctrl+Enter` 去除格式粘贴
-- **组织**：置顶（`Ctrl+P`）、删除（`Del`）、容量上限自动裁剪
-- **隐私**：密码管理器标记的机密内容（Concealed）不记录
-- **系统集成**：托盘图标、开机自启、单实例、失焦自动隐藏（点任何别处即收起）
-- **多语言**：简体中文 / English / 跟随系统，设置页即时切换；界面、托盘、对话框、相对时间与历史预览（图片/文件摘要）一并本地化，切换对已有历史同样生效
-- **可配置热键**：设置页按下即录制新组合，自动校验占用并持久化；主热键与 10 个快速粘贴槽位共用同一套录制器
-- **图片缩略图**、中文相对时间、使用次数统计
+## Features (MVP, Windows first)
 
-## 快捷键
+- **Clipboard history**: automatically captures text / HTML / images / file lists, preserving the raw multi-format data
+- **Quick paste panel**: a global hotkey summons a frameless frosted-glass panel; type to search, Enter pastes back into the original app; the panel opens on the monitor of the active window (multi-monitor friendly)
+- **Quick paste hotkeys**: `Ctrl+Alt+1`…`Ctrl+Alt+9` and `Ctrl+Alt+0` paste items 1–10 without opening the panel; the order matches the panel with no search (pinned first); each slot can be re-recorded or disabled in Settings
+- **Pinyin search**: `nihao` or `nh` finds “你好”, including common polyphonic words (重庆/银行, etc.)
+- **Plain-text paste**: `Ctrl+Enter` pastes without formatting
+- **Organization**: pin (`Ctrl+P`), delete (`Del`), automatic trimming at the capacity limit
+- **Privacy**: content marked confidential by password managers (Concealed) is never recorded
+- **System integration**: tray icon, launch at login, single instance, auto-hide on focus loss (clicking anywhere else dismisses the panel)
+- **Localization**: Simplified Chinese / English / follow system, switchable live in Settings; the UI, tray, dialogs, relative times and history previews (image/file summaries) are all localized, and switching applies to existing history too
+- **Configurable hotkeys**: press a new combination in Settings to record it, with conflict detection and persistence; the main hotkey and the 10 quick-paste slots share one recorder
+- **Image thumbnails**, localized relative times, usage counts
 
-| 按键 | 功能 |
+## Shortcuts
+
+| Key | Action |
 |---|---|
-| `Alt+Shift+Space` | 显示/隐藏面板（默认值，可在设置中录制修改；被占用时自动换备选） |
-| `Ctrl+Alt+1`…`Ctrl+Alt+9` | 不打开面板直接回贴第 1–9 条（默认值，可逐条录制/停用） |
-| `Ctrl+Alt+0` | 不打开面板直接回贴第 10 条（默认值，可录制/停用） |
-| `↑` / `↓` | 选择条目 |
-| `Enter` | 原格式粘贴 |
-| `Ctrl+Enter` | 纯文本粘贴 |
-| `Ctrl+P` | 置顶/取消置顶 |
-| `Del` | 删除条目 |
-| `Esc` | 清空搜索 / 关闭面板 |
+| `Alt+Shift+Space` | Show/hide the panel (default; re-recordable in Settings, falls back to an alternative if taken) |
+| `Ctrl+Alt+1`…`Ctrl+Alt+9` | Paste items 1–9 without opening the panel (defaults; per-slot record/disable) |
+| `Ctrl+Alt+0` | Paste item 10 without opening the panel (default; record/disable) |
+| `↑` / `↓` | Select an item |
+| `Enter` | Paste in original formats |
+| `Ctrl+Enter` | Paste as plain text |
+| `Ctrl+P` | Pin/unpin |
+| `Del` | Delete the item |
+| `Esc` | Clear search / close the panel |
 
-## 开发
+## Development
 
-环境要求：Go 1.27.4+（无需 C 编译器、无需 WebView）。
+Requirements: Go 1.27.4+ (no C compiler, no WebView).
 
 ```sh
-go tool mygo dev     # 开发运行（热重载）
-go test ./...        # 无窗口 UI 测试 + 核心/存储测试
-go tool mygo build   # 打包：build/windows-amd64/（含 NSIS 安装包）
-go run ./tools/dbdump  # 开发辅助：查看历史数据库
+go tool mygo dev     # run in dev mode (hot reload)
+go test ./...        # headless UI tests + core/storage tests
+go tool mygo build   # package: build/windows-amd64/ (incl. NSIS installer)
+go run ./tools/dbdump  # dev helper: inspect the history database
 ```
 
-直接构建可执行文件（Windows 必须带 `-H=windowsgui`，否则启动会弹出控制台窗口）：
+Building the executable directly (on Windows `-H=windowsgui` is required, otherwise a console window appears at startup):
 
 ```sh
 go build -ldflags "-H=windowsgui -s -w" -o build/openditto.exe .
 ```
 
-重启运行中的实例时用 `--quit` 优雅退出，不要强杀进程：强杀来不及移除托盘图标，
-会在托盘溢出区留下"幽灵图标"（鼠标划过才消失）。`--quit` 走正常退出流程，图标干净移除：
+To restart a running instance, quit it gracefully with `--quit` instead of killing the process: a hard kill cannot remove the tray icon in time and leaves a "ghost icon" in the tray overflow (it disappears only when the mouse passes over it). `--quit` runs the normal shutdown path and removes the icon cleanly:
 
 ```sh
-./build/openditto.exe --quit   # 通知运行中的实例退出；无实例时直接返回
+./build/openditto.exe --quit   # ask the running instance to quit; returns immediately if none is running
 ```
 
-数据文件：`%APPDATA%/openDitto/openditto.db`（SQLite，MyGo 官方免 cgo 插件；搜索走 LIKE + 拼音索引列，FTS5 全文索引留待历史量增大后启用）。
+Data file: `%APPDATA%/openDitto/openditto.db` (SQLite via MyGo's official cgo-free plugin; search uses LIKE + pinyin index columns, FTS5 full-text indexing is deferred until the history grows).
 
-## 架构
+## Architecture
 
 ```
-main.go                  # 应用壳：面板/托盘/设置/回贴/快速粘贴槽位编排（MyGo + Onevra）
+main.go                  # app shell: panel/tray/settings/paste/quick-paste slot orchestration (MyGo + Onevra)
 internal/
-├── core/                # 框架无关核心：Clip 模型、哈希去重、历史服务、拼音索引
-├── storage/             # core.Repository 的 SQLite 实现
-├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
-├── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
-├── foreground/          # 前台窗口选屏 + 前台抢占激活（GetForegroundWindow/MonitorFromWindow/AttachThreadInput）
-└── i18n/                # 多语言目录、系统语言探测、相对时间/预览本地化
-tools/dbdump/            # 数据库只读检查工具
+├── core/                # framework-agnostic core: Clip model, hash dedup, history service, pinyin index
+├── storage/             # SQLite implementation of core.Repository
+├── watcher/             # Clipboard.OnChanged → multi-format normalization → insert
+├── paste/               # simulate Ctrl+V (Windows keybd_event, pure Go syscall)
+├── foreground/          # monitor of the foreground window + forced foreground activation (GetForegroundWindow/MonitorFromWindow/AttachThreadInput)
+└── i18n/                # language catalogs, system language detection, relative-time/preview localization
+tools/dbdump/            # read-only database inspection tool
 ```
 
-核心层不 import MyGo，UI 框架可替换；平台能力（监听/热键/托盘/多格式）由 MyGo 提供，
-手写平台件为按键注入（`internal/paste`）与前台窗口选屏/抢占激活（`internal/foreground`）。
-前台抢占用于对抗 Windows 前台锁：热键触发时本进程非前台，普通 `SetForegroundWindow`
-可能静默失败，面板未真正激活则"点别处失焦隐藏"不触发；`AttachThreadInput` 借前台线程
-输入队列确保面板激活。
+The core layer does not import MyGo, so the UI framework is replaceable; platform capabilities (watching/hotkeys/tray/multi-format) come from MyGo. The hand-written platform pieces are key injection (`internal/paste`) and foreground monitor selection / forced activation (`internal/foreground`). Forced activation counters the Windows foreground lock: when a hotkey fires our process is not the foreground one, so a plain `SetForegroundWindow` can fail silently; if the panel never truly activates, "click elsewhere to hide" never triggers. `AttachThreadInput` borrows the foreground thread's input queue to guarantee activation.
 
-## 路线图
+## Roadmap
 
-- [x] M1 Windows MVP：监听 → 存储 → 搜索 → 回贴主链路
-- [x] 快速粘贴：第 1–10 条全局热键直贴，槽位可自定义/停用
-- [x] 多语言：简体中文 / English / 跟随系统，即时切换
-- [ ] M2 体验完善：分组/标签、忽略规则、粘贴后恢复剪贴板
-- [ ] M3 跨平台：macOS（辅助功能权限引导）、Linux（X11 优先，Wayland 降级）
-- [ ] M4 分发：签名、自动更新、CI；远期跨设备加密同步
+- [x] M1 Windows MVP: watch → store → search → paste main path
+- [x] Quick paste: global hotkeys for items 1–10, per-slot customization/disable
+- [x] Localization: Simplified Chinese / English / follow system, live switching
+- [ ] M2 polish: groups/tags, ignore rules, restore clipboard after paste
+- [ ] M3 cross-platform: macOS (accessibility permission guidance), Linux (X11 first, Wayland fallback)
+- [ ] M4 distribution: signing, auto-update, CI; longer-term encrypted cross-device sync
 
-## 已知限制
+## Known limitations
 
-- Wayland 下热键/面板依赖合成器支持（XDG portal / layer-shell）
-- macOS/Linux 的模拟粘贴尚未实现（M3）
-- 搜索为 LIKE 包含匹配（数百条量级足够），FTS5 全文索引留待历史量增大后启用
-- 拼音索引只覆盖每条内容的前 2000 字符；多音字读音组合上限 16 种，超出按首选读音（go-pinyin 纯 Go 实现）
-- 历史预览以规范中文模板存储、显示期按当前语言渲染；图片/文件条目的搜索索引仍基于中文模板，英文关键词（如 image）暂不匹配这类条目
+- On Wayland, hotkeys/panel depend on compositor support (XDG portal / layer-shell)
+- Simulated paste on macOS/Linux is not implemented yet (M3)
+- Search is LIKE substring matching (fine for hundreds of items); FTS5 full-text indexing is deferred until the history grows
+- The pinyin index covers only the first 2000 characters of each item; polyphonic readings are capped at 16 combinations, beyond which the primary reading is used (go-pinyin, pure Go)
+- History previews are stored as canonical Chinese templates and rendered in the current language at display time; the search index for image/file items is still based on the Chinese templates, so English keywords (e.g. `image`) do not match those items yet
