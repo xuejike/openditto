@@ -3,6 +3,16 @@
 All notable changes to openDitto are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-04
+
+### Added
+- In-app update check against GitHub Releases (`internal/update`, pure Go): tray "Check for updates…", Settings button, and optional startup check (default on). Offers to open the Release page; never silently replaces the running binary.
+- GitHub Actions CI: `go test ./...` + Windows executable artifact on push/PR; linux/darwin cross-compile matrix.
+- GitHub Actions Release: on `v*` tag, `go tool mygo build` (auto-downloads NSIS), portable zip, notes extracted from CHANGELOG, optional signtool code-signing step gated by secrets, publishes the Release.
+
+### Changed
+- Roadmap split: M4a (CI + release automation + update check) done; M4b (signing certificate, silent auto-update install, encrypted sync) pending.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
@@ -30,5 +40,6 @@ All notable changes to openDitto are documented here. Format follows
 - Brand logo (pure-Go rasterizer) embedded in window/taskbar/tray and installer.
 - NSIS installer + portable zip release assets.
 
+[0.3.0]: https://github.com/xuejike/openditto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/xuejike/openditto/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/xuejike/openditto/releases/tag/v0.1.0

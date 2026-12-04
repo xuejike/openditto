@@ -7,6 +7,7 @@
 **快速、隐私、跨平台的剪贴板管理器 —— 用纯 Go 重生的 Ditto。**
 
 [![Release](https://img.shields.io/github/v/release/xuejike/openditto)](https://github.com/xuejike/openditto/releases)
+[![CI](https://github.com/xuejike/openditto/actions/workflows/ci.yml/badge.svg)](https://github.com/xuejike/openditto/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/xuejike/openditto)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/xuejike/openditto)](go.mod)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](#安装)
@@ -37,6 +38,7 @@ openDitto 记住你复制过的一切 —— 文本、富文本、图片、文�
 - **隐私设计** —— 仅本地 SQLite；密码管理器标记为机密（Concealed）的内容不读取。
 - **系统集成** —— 托盘图标、开机自启、单实例、`--quit` 优雅退出。
 - **多语言** —— 简体中文 / English / 跟随系统，即时切换；界面、托盘、对话框、相对时间、历史预览全部跟随。
+- **检查更新** —— 启动时（可开关）或托盘/设置手动查询 GitHub Releases；提示后打开下载页，不静默替换运行中的二进制。
 
 ## 安装
 
@@ -80,7 +82,7 @@ openDitto 记住你复制过的一切 —— 文本、富文本、图片、文�
 
 设置分三个 tab：
 
-- **通用** —— 语言、历史容量、开机自启、粘贴后恢复剪贴板、清空历史。
+- **通用** —— 语言、历史容量、开机自启、粘贴后恢复剪贴板、启动时检查更新、清空历史。
 - **快捷键** —— 主热键与十个快速粘贴槽位（逐槽录制/停用）。
 - **忽略规则** —— 子串规则，附填写说明与示例；命中内容不记录。
 
@@ -139,7 +141,8 @@ tools/logo/              # 再生 logo PNG 的 CLI
 - [x] 多语言（zh-CN / en / 跟随系统，即时切换）
 - [x] M2 体验完善：标签分组、忽略规则、粘贴后恢复剪贴板
 - [x] M3 跨平台：macOS / Linux 可构建 + 系统工具模拟粘贴（真机验证待做）
-- [ ] M4 分发：代码签名、自动更新、CI；远期跨设备加密同步
+- [x] M4a 分发：GitHub Actions CI（测试 + 交叉编译）与 tag 触发自动打包发布；应用内检查更新（GitHub Releases）
+- [ ] M4b 代码签名（需证书；CI 已备可选 signtool 步骤）+ 静默自动更新安装；远期跨设备加密同步
 
 ## 已知限制
 

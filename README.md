@@ -7,6 +7,7 @@
 **A fast, private, cross-platform clipboard manager — Ditto, reborn in pure Go.**
 
 [![Release](https://img.shields.io/github/v/release/xuejike/openditto)](https://github.com/xuejike/openditto/releases)
+[![CI](https://github.com/xuejike/openditto/actions/workflows/ci.yml/badge.svg)](https://github.com/xuejike/openditto/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/xuejike/openditto)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/xuejike/openditto)](go.mod)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](#install)
@@ -38,6 +39,7 @@ Built on the [MyGo](https://github.com/egoist/mygo) native UI framework (GPU-ren
 - **Private by design** — local SQLite only; content marked confidential by password managers (Concealed) is never read.
 - **System integration** — tray icon, launch at login, single instance, graceful `--quit`.
 - **Localized** — Simplified Chinese / English / follow system, switchable live; UI, tray, dialogs, relative times and history previews all follow.
+- **Update check** — checks GitHub Releases at startup (toggleable) or on demand from tray/Settings; offers to open the download page, never silently replaces the running binary.
 
 ## Install
 
@@ -81,7 +83,7 @@ All hotkeys (main + 10 quick slots) are re-recordable in **Settings → Shortcut
 
 Settings is organized in three tabs:
 
-- **General** — language, history capacity, launch at login, restore clipboard after paste, clear history.
+- **General** — language, history capacity, launch at login, restore clipboard after paste, update check at startup, clear history.
 - **Shortcuts** — main hotkey and the ten quick-paste slots (record / disable per slot).
 - **Ignore rules** — substring rules with inline help and examples; matching content is never recorded.
 
@@ -141,7 +143,8 @@ hotkeys, tray, multi-format clipboard) come from MyGo; the hand-written platform
 - [x] Localization (zh-CN / en / follow system, live switching)
 - [x] M2 polish: tags/groups, ignore rules, restore clipboard after paste
 - [x] M3 cross-platform: macOS / Linux build + system-tool paste (on-device verification pending)
-- [ ] M4 distribution: code signing, auto-update, CI; longer-term encrypted cross-device sync
+- [x] M4a distribution: GitHub Actions CI (test + cross-compile) and tag-triggered release packaging; in-app update check against GitHub Releases
+- [ ] M4b code signing (requires a certificate; CI step ready via secrets) + silent auto-update install; longer-term encrypted cross-device sync
 
 ## Known limitations
 

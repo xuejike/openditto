@@ -31,6 +31,7 @@ import (
 	"openditto/internal/logo"
 	"openditto/internal/paste"
 	"openditto/internal/storage"
+	"openditto/internal/update"
 	"openditto/internal/watcher"
 )
 
@@ -133,6 +134,8 @@ type app struct {
 	settingsTab     int  // 设置页当前 tab：0 通用，1 快捷键，2 忽略规则
 	restoreClip     bool // 粘贴后恢复剪贴板
 	appliedRestore  bool
+	updateAuto      bool // 启动时自动检查更新
+	appliedUpdate   bool
 	ignore          core.IgnoreRules // 忽略规则（镜像 watcher，供设置页展示）
 	ignoreDraft     string           // 设置页新增忽略规则输入
 	ignoreInput     ui.Handle
@@ -836,6 +839,19 @@ func (a *app) settingsGeneral(c *ui.Context) {
 	if a.restoreClip != a.appliedRestore {
 		a.applyRestore()
 	}
+	// 启动时自动检查更新开关 + 手动检查按钮。
+	ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		components.Switch(c, &a.updateAuto, i18n.T("settings.updateAuto"), components.SwitchOptions{HideLabel: true})
+		if components.Text(c, i18n.T("settings.updateAuto")).Cursor(ui.CursorPointer).Clicked() {
+			a.updateAuto = !a.updateAuto
+		}
+	})
+	if a.updateAuto != a.appliedUpdate {
+		a.applyUpdateAuto()
+	}
+	if components.Button(c, i18n.T("settings.updateCheck"), components.ButtonOutline).Clicked() {
+		go a.checkUpdate(true)
+	}
 	if components.Button(c, i18n.T("settings.clear"), components.ButtonOutline).Clicked() {
 		go a.confirmClear()
 	}
@@ -1207,6 +1223,57 @@ func (a *app) applyRestore() {
 	}
 }
 
+// applyUpdateAuto 应用"启动时自动检查更新"开关并持久化。
+func (a *app) applyUpdateAuto() {
+	a.appliedUpdate = a.updateAuto
+	if a.saveFn != nil {
+		v := "0"
+		if a.updateAuto {
+			v = "1"
+		}
+		a.saveFn("updateAuto", v)
+	}
+}
+
+// checkUpdate 查询 GitHub 最新 Release；manual 为真时即使无更新/出错也提示。
+// 发现新版本弹原生对话框，用户确认后打开 Release 页（不静默下载/替换运行中二进制）。
+func (a *app) checkUpdate(manual bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	r, err := update.Check(ctx, nil, update.DefaultRepo, mygo.App.Version())
+	if err != nil {
+		log.Printf("检查更新: %v", err)
+		if manual {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+				Type: mygo.MessageWarning, Title: i18n.T("dialog.updateTitle"),
+				Message: i18n.T("dialog.updateErr"), Buttons: []string{i18n.T("dialog.ok")},
+			})
+		}
+		return
+	}
+	if r == nil {
+		if manual {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+				Type: mygo.MessageInfo, Title: i18n.T("dialog.updateTitle"),
+				Message: i18n.T("dialog.updateLatest"), Buttons: []string{i18n.T("dialog.ok")},
+			})
+		}
+		return
+	}
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type: mygo.MessageInfo, Title: i18n.T("dialog.updateTitle"),
+		Message:       i18n.T("dialog.updateMsg", r.Version),
+		Buttons:       []string{i18n.T("dialog.later"), i18n.T("dialog.openPage")},
+		DefaultButton: 1, CancelButton: 0,
+	})
+	if err != nil || res.Button != 1 {
+		return
+	}
+	if err := mygo.Shell.OpenPath(r.PageURL); err != nil {
+		log.Printf("打开更新页: %v", err)
+	}
+}
+
 // saveIgnore 同步忽略规则到 watcher 并持久化。
 func (a *app) saveIgnore() {
 	if a.watch != nil {
@@ -1343,7 +1410,12 @@ func (a *app) ready() {
 	a.watch.SetIgnore(a.ignore)
 	a.restoreClip = a.hist.Setting(ctx, "restore", "1") != "0"
 	a.appliedRestore = a.restoreClip
+	a.updateAuto = a.hist.Setting(ctx, "updateAuto", "1") != "0"
+	a.appliedUpdate = a.updateAuto
 	a.watch.CaptureNow() // 启动时收录当前剪贴板内容
+	if a.updateAuto {
+		go a.checkUpdate(false) // 启动后台检查更新，有新版本才提示
+	}
 
 	// 热键：优先用户保存的设置，其次依次尝试默认值。
 	candidates := append([]string{a.hist.Setting(ctx, "shortcut", "")}, defaultShortcuts...)
@@ -1394,6 +1466,7 @@ func (a *app) buildTrayMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		a.trayShow,
 		{Label: i18n.T("tray.settings"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		{Label: i18n.T("tray.update"), Click: func(*mygo.MenuItem, *mygo.Window) { go a.checkUpdate(true) }},
 		mygo.Separator(),
 		{Label: i18n.T("tray.login"), Type: mygo.MenuItemCheckbox, ID: "login", Checked: mygo.App.OpenAtLogin(),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {

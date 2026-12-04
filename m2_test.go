@@ -90,6 +90,29 @@ func TestIgnoreSettings(t *testing.T) {
 	}
 }
 
+// 设置页"启动时自动检查更新"开关：点击标签切换并持久化。
+func TestUpdateAutoToggle(t *testing.T) {
+	a := newSettingsApp()
+	f := &fakeShortcuts{}
+	f.install(a)
+	a.reloadFn = func() {}
+	tt := ui.NewTester(a.settingsView, 420, 1200)
+
+	tt.Click(i18n.T("settings.updateAuto"))
+	if !a.updateAuto || !a.appliedUpdate {
+		t.Fatalf("开关应生效: auto=%v applied=%v", a.updateAuto, a.appliedUpdate)
+	}
+	saved := false
+	for _, kv := range f.saved {
+		if kv[0] == "updateAuto" && kv[1] == "1" {
+			saved = true
+		}
+	}
+	if !saved {
+		t.Fatalf("应持久化 updateAuto=1: %v", f.saved)
+	}
+}
+
 // 设置页"粘贴后恢复剪贴板"开关：点击标签切换并持久化。
 func TestRestoreToggle(t *testing.T) {
 	a := newSettingsApp()
