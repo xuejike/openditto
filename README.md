@@ -51,7 +51,9 @@ Download the latest build from [**Releases**](https://github.com/xuejike/opendit
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows portable — unzip and run `openditto.exe` |
 
 > Windows binaries are currently unsigned, so SmartScreen may warn on first run; choose "More info → Run anyway".
-> Free open-source code signing via [SignPath Foundation](https://signpath.org) is planned — CI integration is ready, see [docs/code-signing.md](docs/code-signing.md).
+> openDitto uses [SignPath Foundation](https://signpath.org) for code signing of its Windows releases (free code signing for open source).
+> Enrollment is in progress; until the first signed release, downloads are unsigned and SmartScreen may warn on first run — choose "More info → Run anyway".
+> Details: [docs/code-signing.md](docs/code-signing.md).
 > macOS / Linux builds compile from source (see below); on-device packaging is on the roadmap.
 
 Or build from source — see [Development](#development).
