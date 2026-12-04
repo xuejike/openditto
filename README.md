@@ -13,6 +13,7 @@
 - **组织**：置顶（`Ctrl+P`）、删除（`Del`）、容量上限自动裁剪
 - **隐私**：密码管理器标记的机密内容（Concealed）不记录
 - **系统集成**：托盘图标、开机自启、单实例、失焦自动隐藏（点任何别处即收起）
+- **多语言**：简体中文 / English / 跟随系统，设置页即时切换；界面、托盘、对话框、相对时间与历史预览（图片/文件摘要）一并本地化，切换对已有历史同样生效
 - **可配置热键**：设置页按下即录制新组合，自动校验占用并持久化；主热键与 10 个快速粘贴槽位共用同一套录制器
 - **图片缩略图**、中文相对时间、使用次数统计
 
@@ -65,7 +66,8 @@ internal/
 ├── storage/             # core.Repository 的 SQLite 实现
 ├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
 ├── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
-└── foreground/          # 前台窗口选屏 + 前台抢占激活（GetForegroundWindow/MonitorFromWindow/AttachThreadInput）
+├── foreground/          # 前台窗口选屏 + 前台抢占激活（GetForegroundWindow/MonitorFromWindow/AttachThreadInput）
+└── i18n/                # 多语言目录、系统语言探测、相对时间/预览本地化
 tools/dbdump/            # 数据库只读检查工具
 ```
 
@@ -79,6 +81,7 @@ tools/dbdump/            # 数据库只读检查工具
 
 - [x] M1 Windows MVP：监听 → 存储 → 搜索 → 回贴主链路
 - [x] 快速粘贴：第 1–10 条全局热键直贴，槽位可自定义/停用
+- [x] 多语言：简体中文 / English / 跟随系统，即时切换
 - [ ] M2 体验完善：分组/标签、忽略规则、粘贴后恢复剪贴板
 - [ ] M3 跨平台：macOS（辅助功能权限引导）、Linux（X11 优先，Wayland 降级）
 - [ ] M4 分发：签名、自动更新、CI；远期跨设备加密同步
@@ -89,3 +92,4 @@ tools/dbdump/            # 数据库只读检查工具
 - macOS/Linux 的模拟粘贴尚未实现（M3）
 - 搜索为 LIKE 包含匹配（数百条量级足够），FTS5 全文索引留待历史量增大后启用
 - 拼音索引只覆盖每条内容的前 2000 字符；多音字读音组合上限 16 种，超出按首选读音（go-pinyin 纯 Go 实现）
+- 历史预览以规范中文模板存储、显示期按当前语言渲染；图片/文件条目的搜索索引仍基于中文模板，英文关键词（如 image）暂不匹配这类条目

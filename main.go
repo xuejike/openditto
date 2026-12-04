@@ -9,7 +9,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -32,6 +31,7 @@ import (
 
 	"openditto/internal/core"
 	"openditto/internal/foreground"
+	"openditto/internal/i18n"
 	"openditto/internal/paste"
 	"openditto/internal/storage"
 	"openditto/internal/watcher"
@@ -125,6 +125,8 @@ type app struct {
 	appliedCapacity float64
 	openAtLogin     bool
 	appliedLogin    bool
+	langIndex       int // 语言选择：0 跟随系统，1 简体中文，2 英语
+	appliedLang     int
 }
 
 // view 构建快捷面板：搜索框 + 虚拟化历史列表 + 底部提示。
@@ -166,7 +168,7 @@ func (a *app) view(c *ui.Context) {
 		ui.Row(c).Padding(16, 18).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, searchIcon).FontSize(20).TextColor(t.TextMuted)
 			input := ui.TextInputBase(c, &a.query).Bind(&a.input).Grow(1).FontSize(20).
-				Placeholder("搜索剪贴板历史（支持拼音）").Label("搜索剪贴板历史（支持拼音）")
+				Placeholder(i18n.T("panel.searchPlaceholder")).Label(i18n.T("panel.searchPlaceholder"))
 			if input.Changed() {
 				a.requestReload()
 			}
@@ -179,12 +181,12 @@ func (a *app) view(c *ui.Context) {
 		a.list.Selected = &a.chosen
 		a.list.KeepAccent = true // 搜索框持有键盘焦点
 		a.list.Key = func(i int) any { return a.clips[i].ID }
-		a.list.Label = func(i int) string { return a.clips[i].Preview }
+		a.list.Label = func(i int) string { return a.preview(i) }
 		list := ui.List(c, &a.list, len(a.clips), func(i int) { a.row(c, i) }).Grow(1).Padding(6).Children(func() {
 			if len(a.clips) == 0 {
-				msg := "暂无剪贴板历史，复制点内容试试"
+				msg := i18n.T("panel.empty")
 				if a.query != "" {
-					msg = "没有匹配的内容"
+					msg = i18n.T("panel.emptySearch")
 				}
 				ui.Text(c, msg).TextColor(t.TextMuted).Padding(16)
 			}
@@ -194,8 +196,8 @@ func (a *app) view(c *ui.Context) {
 		}
 		ui.Divider(c)
 		ui.Row(c).Padding(8, 16).Gap(16).Children(func() {
-			ui.Text(c, keys(a.shortcut)+" 显示/隐藏").FontSize(11).TextColor(t.TextMuted).Grow(1)
-			ui.Text(c, "↑↓ 选择 · ↵ 粘贴 · "+keys("Cmd")+"+↵ 纯文本 · Del 删除 · "+keys("Cmd")+"+P 置顶").
+			ui.Text(c, i18n.T("panel.footerToggle", keys(a.shortcut))).FontSize(11).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, i18n.T("panel.footerHints", keys("Cmd"), keys("Cmd"))).
 				FontSize(11).TextColor(t.TextMuted)
 		})
 	})
@@ -234,7 +236,7 @@ func (a *app) preview(i int) string {
 	if i < len(a.previews) {
 		return a.previews[i]
 	}
-	return displayPreview(a.clips[i].Preview)
+	return displayPreview(i18n.LocalizePreview(a.clips[i].Kind, a.clips[i].Preview))
 }
 
 // previewDisplayUnits 是预览显示的宽度预算（半角单位）：
@@ -285,14 +287,14 @@ func (a *app) subtitle(i int) string {
 	return clipSubtitle(a.clips[i], time.Now())
 }
 
-// clipSubtitle 生成单条副文案。
+// clipSubtitle 生成单条副文案（当前语言）。
 func clipSubtitle(clip core.Clip, now time.Time) string {
-	sub := core.RelativeTime(clip.LastUsedAt, now)
+	sub := i18n.RelativeTime(clip.LastUsedAt, now)
 	if clip.UseCount > 1 {
-		sub += fmt.Sprintf(" · 用过 %d 次", clip.UseCount)
+		sub += " · " + i18n.T("subtitle.used", clip.UseCount)
 	}
 	if clip.Pinned {
-		sub += " · 已置顶"
+		sub += " · " + i18n.T("subtitle.pinned")
 	}
 	return sub
 }
@@ -368,7 +370,7 @@ func (a *app) setClips(clips []core.Clip) {
 	a.subs = make([]string, len(clips))
 	now := time.Now()
 	for i, c := range clips {
-		a.previews[i] = displayPreview(c.Preview)
+		a.previews[i] = displayPreview(i18n.LocalizePreview(c.Kind, c.Preview))
 		a.subs[i] = clipSubtitle(c, now)
 	}
 }
@@ -638,7 +640,7 @@ func (a *app) openSettings() {
 	a.openAtLogin = mygo.App.OpenAtLogin()
 	a.appliedLogin = a.openAtLogin
 	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:     "openDitto 设置",
+		Title:     "openDitto " + i18n.T("settings.title"),
 		Width:     420,
 		Height:    560,
 		MinWidth:  380,
@@ -666,9 +668,17 @@ func (a *app) settingsView(c *ui.Context) {
 	t := c.Theme()
 	ui.Scroll(c).Fill().Children(func() {
 		ui.Column(c).Padding(24).Gap(18).Children(func() {
-			components.Text(c, "设置").FontSize(20).Bold()
+			components.Text(c, i18n.T("settings.title")).FontSize(20).Bold()
 			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, "历史容量（未置顶条数上限）").TextColor(t.TextMuted)
+				components.Text(c, i18n.T("settings.language")).TextColor(t.TextMuted)
+				components.Tabs(c, &a.langIndex, components.TabsSegmented,
+					i18n.T("settings.langAuto"), i18n.T("settings.langZh"), i18n.T("settings.langEn"))
+				if a.langIndex != a.appliedLang {
+					a.applyLanguage()
+				}
+			})
+			ui.Column(c).Gap(6).Children(func() {
+				components.Text(c, i18n.T("settings.capacity")).TextColor(t.TextMuted)
 				ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
 				ni.Width(200)
 				if ni.Changed() {
@@ -678,8 +688,8 @@ func (a *app) settingsView(c *ui.Context) {
 			// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
 			// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
 			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				components.Switch(c, &a.openAtLogin, "开机自动启动", components.SwitchOptions{HideLabel: true})
-				if components.Text(c, "开机自动启动").Cursor(ui.CursorPointer).Clicked() {
+				components.Switch(c, &a.openAtLogin, i18n.T("settings.login"), components.SwitchOptions{HideLabel: true})
+				if components.Text(c, i18n.T("settings.login")).Cursor(ui.CursorPointer).Clicked() {
 					a.openAtLogin = !a.openAtLogin
 				}
 			})
@@ -687,30 +697,30 @@ func (a *app) settingsView(c *ui.Context) {
 				a.applyLogin()
 			}
 			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, "全局快捷键").TextColor(t.TextMuted)
+				components.Text(c, i18n.T("settings.shortcut")).TextColor(t.TextMuted)
 				if a.recording && a.recSlot < 0 {
 					a.recorderRow(c)
-					ui.Text(c, "需包含 Ctrl/Alt/Shift/Win 修饰键，F1-F12 可单独使用").FontSize(11).TextColor(t.TextMuted)
+					ui.Text(c, i18n.T("settings.shortcutHint")).FontSize(11).TextColor(t.TextMuted)
 					if a.shortcutErr != "" {
 						components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
 					}
 				} else {
 					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 						components.Text(c, keys(a.shortcut)).Bold()
-						if components.Button(c, "修改", components.ButtonOutline).Clicked() {
+						if components.Button(c, i18n.T("settings.change"), components.ButtonOutline).Clicked() {
 							a.startRecording(-1)
 						}
 					})
 				}
 			})
 			ui.Column(c).Gap(6).Children(func() {
-				components.Text(c, "快速粘贴快捷键").TextColor(t.TextMuted)
-				ui.Text(c, "不打开面板，直接粘贴第 1–10 条").FontSize(11).TextColor(t.TextMuted)
+				components.Text(c, i18n.T("settings.quick")).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("settings.quickHint")).FontSize(11).TextColor(t.TextMuted)
 				for i := 0; i < quickCount; i++ {
 					a.quickRow(c, i)
 				}
 			})
-			if components.Button(c, "清空剪贴板历史", components.ButtonOutline).Clicked() {
+			if components.Button(c, i18n.T("settings.clear"), components.ButtonOutline).Clicked() {
 				go a.confirmClear()
 			}
 		})
@@ -725,22 +735,22 @@ func (a *app) quickRow(c *ui.Context, i int) {
 	t := c.Theme()
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			components.Text(c, fmt.Sprintf("第%d条", i+1)).Width(52)
+			components.Text(c, i18n.T("settings.quickItem", i+1)).Width(52)
 			if a.recording && a.recSlot == i {
 				a.recorderRow(c)
 			} else {
 				if acc := a.quick[i]; acc == "" {
-					components.Text(c, "未设置").TextColor(t.TextMuted).Grow(1)
+					components.Text(c, i18n.T("settings.unset")).TextColor(t.TextMuted).Grow(1)
 				} else {
 					components.Text(c, keys(acc)).Bold().Grow(1)
 				}
-				if components.Button(c, "修改", components.ButtonOutline).
-					Label(fmt.Sprintf("修改第%d条", i+1)).Clicked() {
+				if components.Button(c, i18n.T("settings.change"), components.ButtonOutline).
+					Label(i18n.T("settings.changeItem", i+1)).Clicked() {
 					a.startRecording(i)
 				}
 				if a.quick[i] != "" {
-					if components.Button(c, "停用", components.ButtonOutline).
-						Label(fmt.Sprintf("停用第%d条", i+1)).Clicked() {
+					if components.Button(c, i18n.T("settings.disable"), components.ButtonOutline).
+						Label(i18n.T("settings.disableItem", i+1)).Clicked() {
 						a.disableQuick(i)
 					}
 				}
@@ -757,7 +767,7 @@ func (a *app) recorderRow(c *ui.Context) {
 	t := c.Theme()
 	mods := c.Modifiers()
 	held := c.KeysDown()
-	hint := "按下新的快捷键组合"
+	hint := i18n.T("recorder.hint")
 	if len(held) > 0 {
 		if name := accKeyName(held[len(held)-1]); name != "" {
 			hint = accString(mods, name)
@@ -768,7 +778,7 @@ func (a *app) recorderRow(c *ui.Context) {
 	ui.Row(c).Padding(6, 10).Gap(8).AlignItems(ui.Center).Radius(8).
 		Border(1, t.Accent).Background(t.Surface).Focusable().Bind(&a.recFocus).Grow(1).Children(func() {
 		ui.Text(c, hint).Grow(1).SingleLine()
-		ui.Text(c, "Esc 取消").FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("recorder.cancel")).FontSize(11).TextColor(t.TextMuted)
 	})
 }
 
@@ -796,7 +806,7 @@ func (a *app) captureRecording(c *ui.Context) {
 	slot := a.recSlot
 	if err := a.registerFn(acc, a.slotFn(slot)); err != nil {
 		log.Printf("注册快捷键 %s: %v", acc, err)
-		a.shortcutErr = "该组合不可用（可能被系统或其他程序占用），请换一个"
+		a.shortcutErr = i18n.T("recorder.conflict")
 		return
 	}
 	old := a.slotAcc(slot)
@@ -983,14 +993,48 @@ func (a *app) applyLogin() {
 	}()
 }
 
+// langSettings 是语言选择索引对应的持久化值。
+var langSettings = [3]string{"auto", string(i18n.ZhCN), string(i18n.En)}
+
+// langIndexFor 把持久化值映射为选择索引；未知值归到跟随系统。
+func langIndexFor(setting string) int {
+	for i, s := range langSettings {
+		if s == setting {
+			return i
+		}
+	}
+	return 0
+}
+
+// applyLanguage 应用语言改动：切换目录、持久化、刷新面板/设置页/托盘菜单。
+func (a *app) applyLanguage() {
+	a.appliedLang = a.langIndex
+	setting := langSettings[a.langIndex]
+	i18n.Set(i18n.Resolve(setting))
+	if a.saveFn != nil {
+		a.saveFn("lang", setting)
+	}
+	if a.panel != nil {
+		a.requestReload()         // 重算本地化预览/副文案
+		a.panel.Update(func() {}) // 重绘占位符/底部提示等
+	}
+	if a.settingsWin != nil {
+		a.settingsWin.SetTitle("openDitto " + i18n.T("settings.title"))
+		a.settingsWin.Update(func() {})
+	}
+	if a.tray != nil {
+		a.tray.SetMenu(a.buildTrayMenu())
+	}
+}
+
 // confirmClear 弹出原生确认对话框后清空历史。
 func (a *app) confirmClear() {
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:             a.settingsWin,
 		Type:               mygo.MessageWarning,
-		Title:              "清空剪贴板历史",
-		Message:            "删除全部历史记录（含置顶）？此操作不可撤销。",
-		Buttons:            []string{"取消", "清空"},
+		Title:              i18n.T("dialog.clearTitle"),
+		Message:            i18n.T("dialog.clearMsg"),
+		Buttons:            []string{i18n.T("dialog.cancel"), i18n.T("dialog.clear")},
 		DefaultButton:      0,
 		CancelButton:       0,
 		DestructiveButtons: []int{1},
@@ -1025,6 +1069,11 @@ func (a *app) ready() {
 		}
 	}
 	a.hist = core.NewHistory(repo, limit)
+	// 语言：持久化设置优先，"auto" 跟随系统；须在构建面板/托盘前生效。
+	langSetting := a.hist.Setting(ctx, "lang", "auto")
+	a.langIndex = langIndexFor(langSetting)
+	a.appliedLang = a.langIndex
+	i18n.Set(i18n.Resolve(langSetting))
 	a.thumbs = map[int64]*ui.Bitmap{}
 	a.pasteFn = a.pasteClip
 	a.pasteClipFn = a.pasteClipAsync
@@ -1084,12 +1133,18 @@ func (a *app) setUpTray() {
 		log.Print("no tray icon: ", err)
 		return
 	}
-	a.trayShow = &mygo.MenuItem{Label: "显示剪贴板", Accelerator: a.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }}
-	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+	a.tray.SetMenu(a.buildTrayMenu())
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
+}
+
+// buildTrayMenu 按当前语言构建托盘菜单；语言切换时重建以更新文案。
+func (a *app) buildTrayMenu() *mygo.Menu {
+	a.trayShow = &mygo.MenuItem{Label: i18n.T("tray.show"), Accelerator: a.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }}
+	return mygo.NewMenu([]*mygo.MenuItem{
 		a.trayShow,
-		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		{Label: i18n.T("tray.settings"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
-		{Label: "开机自动启动", Type: mygo.MenuItemCheckbox, ID: "login", Checked: mygo.App.OpenAtLogin(),
+		{Label: i18n.T("tray.login"), Type: mygo.MenuItemCheckbox, ID: "login", Checked: mygo.App.OpenAtLogin(),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				if err := mygo.App.SetOpenAtLogin(it.Checked); err != nil {
 					log.Print(err)
@@ -1097,8 +1152,7 @@ func (a *app) setUpTray() {
 			}},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
-	}))
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
+	})
 }
 
 // trayIcon 画一个剪贴板图形：蓝色（macOS 用黑色模板供系统着色）。
