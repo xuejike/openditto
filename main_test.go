@@ -104,7 +104,7 @@ type fakeShortcuts struct {
 }
 
 func (f *fakeShortcuts) install(a *app) {
-	a.registerFn = func(acc string) error {
+	a.registerFn = func(acc string, fn func()) error {
 		if f.fail {
 			return errors.New("快捷键被占用")
 		}

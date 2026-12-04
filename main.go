@@ -48,6 +48,18 @@ const (
 // 快捷键依次尝试：避开 Alt+Space（Raycast/PowerToys 占用）。
 var defaultShortcuts = []string{"Alt+Shift+Space", "CmdOrCtrl+Alt+Shift+Space"}
 
+// quickCount 快速粘贴槽位数：不打开面板直接回贴第 1–10 条。
+const quickCount = 10
+
+// defaultQuick 快速粘贴默认热键：Ctrl+Alt+1..9，第 10 条用 Ctrl+Alt+0。
+var defaultQuick = [quickCount]string{
+	"Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5",
+	"Ctrl+Alt+6", "Ctrl+Alt+7", "Ctrl+Alt+8", "Ctrl+Alt+9", "Ctrl+Alt+0",
+}
+
+// quickDisabled 是持久化里表示"停用该槽位"的哨兵值（区别于未设置的空串）。
+const quickDisabled = "-"
+
 // SVG 图标（Lucide 风格，stroke 继承主题色）。
 var (
 	searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
@@ -78,9 +90,11 @@ type app struct {
 	tray        *mygo.Tray
 	trayShow    *mygo.MenuItem // 托盘“显示剪贴板”项，热键变更后同步加速器
 	shortcut    string
-	recording   bool      // 设置页正在录制新热键
-	shortcutErr string    // 最近一次录制失败的原因
-	recFocus    ui.Handle // 录制框焦点
+	quick       [quickCount]string // 快速粘贴第 1–10 条的热键（空=停用）
+	recording   bool               // 设置页正在录制新热键
+	recSlot     int                // 录制目标：-1 主热键，0..9 快速粘贴槽位
+	shortcutErr string             // 最近一次录制失败的原因
+	recFocus    ui.Handle          // 录制框焦点
 
 	hist  *core.History
 	repo  *storage.Repo
@@ -100,10 +114,11 @@ type app struct {
 
 	// 依赖注入，便于 ui.Tester 无窗口测试。
 	pasteFn      func(plain bool)
+	pasteClipFn  func(clip core.Clip, plain bool) // 实际回贴一条（默认 pasteClipAsync）
 	reloadFn     func()
-	registerFn   func(acc string) error // 试注册全局热键
-	unregisterFn func(acc string)       // 注销全局热键
-	saveFn       func(key, val string)  // 异步持久化设置
+	registerFn   func(acc string, fn func()) error // 试注册全局热键并绑定回调
+	unregisterFn func(acc string)                  // 注销全局热键
+	saveFn       func(key, val string)             // 异步持久化设置
 
 	// 设置页状态：applied* 记录已生效值，用于识别用户改动。
 	capacity        float64
@@ -430,6 +445,29 @@ func (a *app) pasteClip(plain bool) {
 	}
 	clip := a.clips[a.chosen]
 	a.panel.Hide()
+	a.pasteClipFn(clip, plain)
+}
+
+// quickPaste 不打开面板直接回贴第 n 条（n 从 1 起，与面板无搜索时的顺序一致）。
+// 由快速粘贴全局热键触发；条数不足则忽略。
+func (a *app) quickPaste(n int) {
+	if a.hist == nil || n < 1 {
+		return
+	}
+	if a.panel != nil && a.panel.IsVisible() {
+		a.panel.Hide()
+	}
+	go func() {
+		clips, err := a.hist.Recent(context.Background(), n)
+		if err != nil || len(clips) < n {
+			return
+		}
+		a.pasteClipFn(clips[n-1], false)
+	}()
+}
+
+// pasteClipAsync 写回剪贴板并模拟粘贴；慢操作在 goroutine 中执行。
+func (a *app) pasteClipAsync(clip core.Clip, plain bool) {
 	go func() {
 		ctx := context.Background()
 		formats, err := a.hist.Formats(ctx, clip.ID)
@@ -479,6 +517,40 @@ func (a *app) pasteClip(plain bool) {
 			log.Print(err)
 		}
 	}()
+}
+
+// slotAcc 返回槽位当前热键；slot=-1 为主热键，0..9 为快速粘贴。
+func (a *app) slotAcc(slot int) string {
+	if slot < 0 {
+		return a.shortcut
+	}
+	return a.quick[slot]
+}
+
+// setSlotAcc 写入槽位热键。
+func (a *app) setSlotAcc(slot int, acc string) {
+	if slot < 0 {
+		a.shortcut = acc
+	} else {
+		a.quick[slot] = acc
+	}
+}
+
+// slotFn 返回槽位热键触发的动作。
+func (a *app) slotFn(slot int) func() {
+	if slot < 0 {
+		return a.toggle
+	}
+	n := slot + 1
+	return func() { a.quickPaste(n) }
+}
+
+// slotKey 返回槽位设置的持久化键。
+func slotKey(slot int) string {
+	if slot < 0 {
+		return "shortcut"
+	}
+	return "quick" + strconv.Itoa(slot+1)
 }
 
 // show 在目标屏幕居中偏上显示面板，清空搜索并聚焦输入框。
@@ -565,7 +637,7 @@ func (a *app) openSettings() {
 	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "openDitto 设置",
 		Width:     420,
-		Height:    460,
+		Height:    560,
 		MinWidth:  380,
 		MinHeight: 420,
 		StateKey:  "settings",
@@ -585,56 +657,100 @@ func (a *app) openSettings() {
 	})
 }
 
-// settingsView 用 Onevra 组件构建设置页。
+// settingsView 用 Onevra 组件构建设置页；内容较高，用滚动容器承载。
 func (a *app) settingsView(c *ui.Context) {
 	theme.Apply(c)
 	t := c.Theme()
-	ui.Column(c).Fill().Padding(24).Gap(18).Children(func() {
-		components.Text(c, "设置").FontSize(20).Bold()
-		ui.Column(c).Gap(6).Children(func() {
-			components.Text(c, "历史容量（未置顶条数上限）").TextColor(t.TextMuted)
-			ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
-			ni.Width(200)
-			if ni.Changed() {
-				a.applyCapacity()
+	ui.Scroll(c).Fill().Children(func() {
+		ui.Column(c).Padding(24).Gap(18).Children(func() {
+			components.Text(c, "设置").FontSize(20).Bold()
+			ui.Column(c).Gap(6).Children(func() {
+				components.Text(c, "历史容量（未置顶条数上限）").TextColor(t.TextMuted)
+				ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
+				ni.Width(200)
+				if ni.Changed() {
+					a.applyCapacity()
+				}
+			})
+			// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
+			// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
+			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+				components.Switch(c, &a.openAtLogin, "开机自动启动", components.SwitchOptions{HideLabel: true})
+				if components.Text(c, "开机自动启动").Cursor(ui.CursorPointer).Clicked() {
+					a.openAtLogin = !a.openAtLogin
+				}
+			})
+			if a.openAtLogin != a.appliedLogin {
+				a.applyLogin()
 			}
-		})
-		// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
-		// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			components.Switch(c, &a.openAtLogin, "开机自动启动", components.SwitchOptions{HideLabel: true})
-			if components.Text(c, "开机自动启动").Cursor(ui.CursorPointer).Clicked() {
-				a.openAtLogin = !a.openAtLogin
-			}
-		})
-		if a.openAtLogin != a.appliedLogin {
-			a.applyLogin()
-		}
-		ui.Column(c).Gap(6).Children(func() {
-			components.Text(c, "全局快捷键").TextColor(t.TextMuted)
-			if a.recording {
-				a.recordShortcut(c)
-			} else {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					components.Text(c, keys(a.shortcut)).Bold()
-					if components.Button(c, "修改", components.ButtonOutline).Clicked() {
-						a.startRecording()
+			ui.Column(c).Gap(6).Children(func() {
+				components.Text(c, "全局快捷键").TextColor(t.TextMuted)
+				if a.recording && a.recSlot < 0 {
+					a.recorderRow(c)
+					ui.Text(c, "需包含 Ctrl/Alt/Shift/Win 修饰键，F1-F12 可单独使用").FontSize(11).TextColor(t.TextMuted)
+					if a.shortcutErr != "" {
+						components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
 					}
-				})
-			}
-			if a.shortcutErr != "" {
-				components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
+				} else {
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						components.Text(c, keys(a.shortcut)).Bold()
+						if components.Button(c, "修改", components.ButtonOutline).Clicked() {
+							a.startRecording(-1)
+						}
+					})
+				}
+			})
+			ui.Column(c).Gap(6).Children(func() {
+				components.Text(c, "快速粘贴快捷键").TextColor(t.TextMuted)
+				ui.Text(c, "不打开面板，直接粘贴第 1–10 条").FontSize(11).TextColor(t.TextMuted)
+				for i := 0; i < quickCount; i++ {
+					a.quickRow(c, i)
+				}
+			})
+			if components.Button(c, "清空剪贴板历史", components.ButtonOutline).Clicked() {
+				go a.confirmClear()
 			}
 		})
-		if components.Button(c, "清空剪贴板历史", components.ButtonOutline).Clicked() {
-			go a.confirmClear()
+	})
+	if a.recording {
+		a.captureRecording(c)
+	}
+}
+
+// quickRow 绘制第 i+1 条快速粘贴的热键行：序号 + 当前组合/录制框 + 修改/停用。
+func (a *app) quickRow(c *ui.Context, i int) {
+	t := c.Theme()
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			components.Text(c, fmt.Sprintf("第%d条", i+1)).Width(52)
+			if a.recording && a.recSlot == i {
+				a.recorderRow(c)
+			} else {
+				if acc := a.quick[i]; acc == "" {
+					components.Text(c, "未设置").TextColor(t.TextMuted).Grow(1)
+				} else {
+					components.Text(c, keys(acc)).Bold().Grow(1)
+				}
+				if components.Button(c, "修改", components.ButtonOutline).
+					Label(fmt.Sprintf("修改第%d条", i+1)).Clicked() {
+					a.startRecording(i)
+				}
+				if a.quick[i] != "" {
+					if components.Button(c, "停用", components.ButtonOutline).
+						Label(fmt.Sprintf("停用第%d条", i+1)).Clicked() {
+						a.disableQuick(i)
+					}
+				}
+			}
+		})
+		if a.recording && a.recSlot == i && a.shortcutErr != "" {
+			components.Text(c, a.shortcutErr).FontSize(12).TextColor(t.Danger)
 		}
 	})
 }
 
-// recordShortcut 绘制录制框并捕获按键：按下带修饰键的组合即试注册，
-// 成功则生效并持久化；Esc 取消。视图每帧读取按住的键，键变化自动重绘。
-func (a *app) recordShortcut(c *ui.Context) {
+// recorderRow 绘制聚焦的录制框，实时显示按下的组合。主热键与快速粘贴共用。
+func (a *app) recorderRow(c *ui.Context) {
 	t := c.Theme()
 	mods := c.Modifiers()
 	held := c.KeysDown()
@@ -646,13 +762,18 @@ func (a *app) recordShortcut(c *ui.Context) {
 	} else if mods != 0 {
 		hint = modsString(mods) + "+…"
 	}
-	ui.Row(c).Padding(10, 12).Gap(8).AlignItems(ui.Center).Radius(8).
-		Border(1, t.Accent).Background(t.Surface).Focusable().Bind(&a.recFocus).Children(func() {
-		ui.Text(c, hint).Grow(1)
+	ui.Row(c).Padding(6, 10).Gap(8).AlignItems(ui.Center).Radius(8).
+		Border(1, t.Accent).Background(t.Surface).Focusable().Bind(&a.recFocus).Grow(1).Children(func() {
+		ui.Text(c, hint).Grow(1).SingleLine()
 		ui.Text(c, "Esc 取消").FontSize(11).TextColor(t.TextMuted)
 	})
-	ui.Text(c, "需包含 Ctrl/Alt/Shift/Win 修饰键，F1-F12 可单独使用").FontSize(11).TextColor(t.TextMuted)
+}
 
+// captureRecording 读取按住的键并试注册到当前录制槽位（recSlot）：
+// 成功则生效并持久化；Esc 取消。视图每帧调用，键变化自动重绘。
+func (a *app) captureRecording(c *ui.Context) {
+	mods := c.Modifiers()
+	held := c.KeysDown()
 	if mods == 0 && slices.Contains(held, ui.KeyEscape) {
 		a.cancelRecording()
 		return
@@ -669,35 +790,37 @@ func (a *app) recordShortcut(c *ui.Context) {
 		return // 裸字母/数字等不接受，避免影响正常输入
 	}
 	acc := accString(mods, name)
-	if err := a.registerFn(acc); err != nil {
+	slot := a.recSlot
+	if err := a.registerFn(acc, a.slotFn(slot)); err != nil {
 		log.Printf("注册快捷键 %s: %v", acc, err)
 		a.shortcutErr = "该组合不可用（可能被系统或其他程序占用），请换一个"
 		return
 	}
-	old := a.shortcut
-	a.shortcut = acc
+	old := a.slotAcc(slot)
+	a.setSlotAcc(slot, acc)
 	a.shortcutErr = ""
 	a.recording = false
 	if old != "" && old != acc && a.unregisterFn != nil {
 		a.unregisterFn(old)
 	}
-	if a.trayShow != nil {
+	if slot < 0 && a.trayShow != nil {
 		a.trayShow.SetAccelerator(acc)
 	}
 	if a.saveFn != nil {
-		a.saveFn("shortcut", acc)
+		a.saveFn(slotKey(slot), acc)
 	}
 	if a.settingsWin != nil {
 		a.settingsWin.Update(func() {}) // 录制框已撤下，请求重绘
 	}
 }
 
-// startRecording 进入热键录制：先注销当前热键，让用户能重录同一组合；
-// 取消或关闭窗口时恢复。
-func (a *app) startRecording() {
-	if a.shortcut != "" && a.unregisterFn != nil {
-		a.unregisterFn(a.shortcut)
+// startRecording 进入槽位热键录制：先注销当前热键，让用户能重录同一组合；
+// 取消或关闭窗口时恢复。slot=-1 主热键，0..9 快速粘贴。
+func (a *app) startRecording(slot int) {
+	if acc := a.slotAcc(slot); acc != "" && a.unregisterFn != nil {
+		a.unregisterFn(acc)
 	}
+	a.recSlot = slot
 	a.shortcutErr = ""
 	a.recording = true
 	a.recFocus.Focus() // 先请求焦点，录制框构建后生效
@@ -705,12 +828,27 @@ func (a *app) startRecording() {
 
 // cancelRecording 放弃录制，恢复原热键。
 func (a *app) cancelRecording() {
+	slot := a.recSlot
 	a.recording = false
 	a.shortcutErr = ""
-	if a.shortcut != "" && a.registerFn != nil {
-		if err := a.registerFn(a.shortcut); err != nil {
-			log.Printf("恢复快捷键 %s: %v", a.shortcut, err)
+	if acc := a.slotAcc(slot); acc != "" && a.registerFn != nil {
+		if err := a.registerFn(acc, a.slotFn(slot)); err != nil {
+			log.Printf("恢复快捷键 %s: %v", acc, err)
 		}
+	}
+	if a.settingsWin != nil {
+		a.settingsWin.Update(func() {})
+	}
+}
+
+// disableQuick 停用某个快速粘贴槽位：注销热键并持久化哨兵值。
+func (a *app) disableQuick(slot int) {
+	if acc := a.quick[slot]; acc != "" && a.unregisterFn != nil {
+		a.unregisterFn(acc)
+	}
+	a.quick[slot] = ""
+	if a.saveFn != nil {
+		a.saveFn(slotKey(slot), quickDisabled)
 	}
 	if a.settingsWin != nil {
 		a.settingsWin.Update(func() {})
@@ -886,8 +1024,9 @@ func (a *app) ready() {
 	a.hist = core.NewHistory(repo, limit)
 	a.thumbs = map[int64]*ui.Bitmap{}
 	a.pasteFn = a.pasteClip
+	a.pasteClipFn = a.pasteClipAsync
 	a.reloadFn = a.reload
-	a.registerFn = func(acc string) error { return mygo.GlobalShortcut.Register(acc, a.toggle) }
+	a.registerFn = func(acc string, fn func()) error { return mygo.GlobalShortcut.Register(acc, fn) }
 	a.unregisterFn = mygo.GlobalShortcut.Unregister
 	a.saveFn = func(key, val string) {
 		go func() {
@@ -909,12 +1048,25 @@ func (a *app) ready() {
 		if s == "" {
 			continue
 		}
-		if err := a.registerFn(s); err == nil {
+		if err := a.registerFn(s, a.toggle); err == nil {
 			a.shortcut = s
 			break
 		} else {
 			log.Printf("快捷键 %s: %v", s, err)
 		}
+	}
+	// 快速粘贴热键：已保存的优先；"-" 表示用户停用；未设置用默认值。
+	// 注册失败（被占用）只记日志，槽位显示为未设置，用户可在设置页重录。
+	for i := 0; i < quickCount; i++ {
+		acc := a.hist.Setting(ctx, slotKey(i), defaultQuick[i])
+		if acc == quickDisabled || acc == "" {
+			continue
+		}
+		if err := a.registerFn(acc, a.slotFn(i)); err != nil {
+			log.Printf("快速粘贴快捷键 %s: %v", acc, err)
+			continue
+		}
+		a.quick[i] = acc
 	}
 	a.setUpTray()
 	if !mygo.App.WasOpenedAtLogin() {
