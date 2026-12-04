@@ -571,7 +571,14 @@ func (a *app) settingsView(c *ui.Context) {
 				a.applyCapacity()
 			}
 		})
-		components.Switch(c, &a.openAtLogin, "开机自动启动")
+		// Switch 自带标签是纯文本不可点击，而开关本体只有 40×20 DIP，
+		// 用户习惯点标签。隐藏内置标签，自绘可点击的文字标签（保留无障碍名）。
+		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+			components.Switch(c, &a.openAtLogin, "开机自动启动", components.SwitchOptions{HideLabel: true})
+			if components.Text(c, "开机自动启动").Cursor(ui.CursorPointer).Clicked() {
+				a.openAtLogin = !a.openAtLogin
+			}
+		})
 		if a.openAtLogin != a.appliedLogin {
 			a.applyLogin()
 		}
