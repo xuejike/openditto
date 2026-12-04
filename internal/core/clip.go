@@ -51,6 +51,8 @@ type Clip struct {
 	Kind       Kind
 	Preview    string // 单行摘要，列表主文案
 	Text       string // 完整纯文本，供搜索；无文本时为空
+	Pinyin     string // 全拼索引：小写无空白，多音字组合空格分隔
+	Initials   string // 拼音首字母索引，规则同 Pinyin
 	Formats    []Format
 	CreatedAt  time.Time
 	LastUsedAt time.Time
@@ -122,6 +124,16 @@ func FromFormats(formats []Format, files []string, now time.Time) (Clip, bool) {
 			c.Preview = "（空文本）"
 		}
 	}
+	// 拼音索引：优先完整文本；文件列表用全部路径（预览只显示前 3 个）；
+	// 其余（图片等）用预览文案。
+	src := c.Text
+	if src == "" && len(files) > 0 {
+		src = strings.Join(files, "\n")
+	}
+	if src == "" {
+		src = c.Preview
+	}
+	c.Pinyin, c.Initials = PinyinIndex(src)
 	return c, true
 }
 

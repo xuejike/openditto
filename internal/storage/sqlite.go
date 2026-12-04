@@ -1,6 +1,7 @@
 // Package storage 用 MyGo 官方 SQLite 插件（免 cgo 的预编译原生模块）
 // 实现 core.Repository。FTS5 已启用，但 MVP 搜索用 LIKE，
 // 中文分词友好且历史量级（数百条）下性能足够。
+// 拼音搜索：clips 表带 pinyin/initials 索引列，ASCII 查询同时匹配它们。
 package storage
 
 import (
@@ -27,6 +28,8 @@ var schema = []string{
 		kind         TEXT NOT NULL,
 		preview      TEXT NOT NULL,
 		text         TEXT NOT NULL DEFAULT '',
+		pinyin       TEXT,
+		initials     TEXT,
 		created_at   INTEGER NOT NULL,
 		last_used_at INTEGER NOT NULL,
 		use_count    INTEGER NOT NULL DEFAULT 1,
@@ -57,7 +60,60 @@ func Open(ctx context.Context, path string) (*Repo, error) {
 			return nil, fmt.Errorf("初始化表结构: %w", err)
 		}
 	}
+	if err := migratePinyin(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("迁移拼音索引: %w", err)
+	}
 	return &Repo{db: db}, nil
+}
+
+// migratePinyin 为旧版数据库补充拼音索引列，并回填已有条目。
+// 以 pinyin 列是否存在判断新旧；旧行该列为 NULL，回填后不再重复处理。
+func migratePinyin(ctx context.Context, db *sqlite.DB) error {
+	rows, err := db.Query(ctx, `PRAGMA table_info(clips)`)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows.Values {
+		if name, _ := row[1].(string); name == "pinyin" {
+			return nil // 已是新结构
+		}
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE clips ADD COLUMN pinyin TEXT`,
+		`ALTER TABLE clips ADD COLUMN initials TEXT`,
+	} {
+		if _, err := db.Execute(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	// 回填只取文本前 PinyinMaxRunes 个字符，与新条目索引上限一致。
+	rows, err = db.Query(ctx,
+		fmt.Sprintf(`SELECT id, preview, substr(text, 1, %d) FROM clips WHERE pinyin IS NULL`, core.PinyinMaxRunes))
+	if err != nil {
+		return err
+	}
+	stmts := make([]sqlite.Statement, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		id, _ := row[0].(int64)
+		preview, _ := row[1].(string)
+		text, _ := row[2].(string)
+		src := text
+		if src == "" {
+			src = preview
+		}
+		full, initials := core.PinyinIndex(src)
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  `UPDATE clips SET pinyin = ?, initials = ? WHERE id = ?`,
+			Args: []any{full, initials, id},
+		})
+	}
+	if len(stmts) > 0 {
+		if _, err := db.Transaction(ctx, stmts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close 关闭数据库连接。
@@ -66,9 +122,9 @@ func (r *Repo) Close() error { return r.db.Close() }
 // Insert 在一个事务里写入剪辑元数据与全部格式，回填 c.ID。
 func (r *Repo) Insert(ctx context.Context, c *core.Clip) error {
 	stmts := []sqlite.Statement{{
-		SQL: `INSERT INTO clips (hash, kind, preview, text, created_at, last_used_at, use_count, pinned)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		Args: []any{c.Hash, string(c.Kind), c.Preview, c.Text,
+		SQL: `INSERT INTO clips (hash, kind, preview, text, pinyin, initials, created_at, last_used_at, use_count, pinned)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		Args: []any{c.Hash, string(c.Kind), c.Preview, c.Text, c.Pinyin, c.Initials,
 			c.CreatedAt.Unix(), c.LastUsedAt.Unix(), c.UseCount, boolInt(c.Pinned)},
 	}}
 	results, err := r.db.Transaction(ctx, stmts)
@@ -110,7 +166,7 @@ func (r *Repo) Touch(ctx context.Context, id int64, at time.Time) error {
 	return err
 }
 
-const clipCols = `id, hash, kind, preview, text, created_at, last_used_at, use_count, pinned`
+const clipCols = `id, hash, kind, preview, text, created_at, last_used_at, use_count, pinned, pinyin, initials`
 
 // List 置顶优先，其余按最近使用倒序。
 func (r *Repo) List(ctx context.Context, limit int) ([]core.Clip, error) {
@@ -122,14 +178,29 @@ func (r *Repo) List(ctx context.Context, limit int) ([]core.Clip, error) {
 	return scanClips(rows.Values), nil
 }
 
-// Search 对预览与完整文本做不区分大小写的包含匹配。
+// Search 对预览与完整文本做不区分大小写的包含匹配；
+// 查询归一化（小写、去空白）后同时匹配拼音/首字母索引，
+// 让 "nihao"、"nh" 也能找到“你好”。
+// 排序：首字母命中优先于全拼命中，避免短首字母查询被全拼子串误配淹没。
 func (r *Repo) Search(ctx context.Context, query string, limit int) ([]core.Clip, error) {
 	pattern := "%" + escapeLike(query) + "%"
-	rows, err := r.db.Query(ctx,
-		`SELECT `+clipCols+` FROM clips
-		 WHERE preview LIKE ? ESCAPE '\' OR text LIKE ? ESCAPE '\'
-		 ORDER BY pinned DESC, last_used_at DESC LIMIT ?`,
-		pattern, pattern, limit)
+	sql := `SELECT ` + clipCols + ` FROM clips
+		 WHERE preview LIKE ? ESCAPE '\' OR text LIKE ? ESCAPE '\'`
+	args := []any{pattern, pattern}
+	order := ` ORDER BY pinned DESC, last_used_at DESC LIMIT ?`
+	if py := core.NormalizePinyin(query); py != "" {
+		pyPattern := "%" + escapeLike(py) + "%"
+		sql += ` OR pinyin LIKE ? ESCAPE '\' OR initials LIKE ? ESCAPE '\'`
+		args = append(args, pyPattern, pyPattern)
+		order = ` ORDER BY pinned DESC,
+			CASE WHEN initials LIKE ? ESCAPE '\' THEN 0
+			     WHEN pinyin LIKE ? ESCAPE '\' THEN 1 ELSE 2 END,
+			last_used_at DESC LIMIT ?`
+		args = append(args, pyPattern, pyPattern)
+	}
+	sql += order
+	args = append(args, limit)
+	rows, err := r.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +282,8 @@ func (r *Repo) SetSetting(ctx context.Context, key, value string) error {
 }
 
 // scanClip 把一行查询结果转为剪辑元数据。
-// 列序与 clipCols 一致：id, hash, kind, preview, text, created_at, last_used_at, use_count, pinned。
+// 列序与 clipCols 一致：id, hash, kind, preview, text, created_at, last_used_at,
+// use_count, pinned, pinyin, initials。
 func scanClip(row []any) core.Clip {
 	id, _ := row[0].(int64)
 	hash, _ := row[1].(string)
@@ -222,12 +294,16 @@ func scanClip(row []any) core.Clip {
 	used, _ := row[6].(int64)
 	count, _ := row[7].(int64)
 	pinned, _ := row[8].(int64)
+	pinyin, _ := row[9].(string)
+	initials, _ := row[10].(string)
 	return core.Clip{
 		ID:         id,
 		Hash:       hash,
 		Kind:       core.Kind(kind),
 		Preview:    preview,
 		Text:       text,
+		Pinyin:     pinyin,
+		Initials:   initials,
 		CreatedAt:  time.Unix(created, 0),
 		LastUsedAt: time.Unix(used, 0),
 		UseCount:   int(count),

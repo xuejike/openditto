@@ -70,7 +70,7 @@ func TestPanelSearchAndEscape(t *testing.T) {
 	a.reloadFn = func() { reload++ }
 	tt := ui.NewTester(a.view, panelWidth, panelHeight)
 
-	if err := tt.Click("搜索剪贴板历史"); err != nil {
+	if err := tt.Click("搜索剪贴板历史（支持拼音）"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("hello")

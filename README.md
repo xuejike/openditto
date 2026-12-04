@@ -7,6 +7,7 @@
 
 - **剪贴板历史**：自动监听收录文本 / HTML / 图片 / 文件列表，多格式原始数据保留
 - **快速回贴**：全局热键呼出无边框毛玻璃面板，输入即搜，回车粘贴回原应用
+- **拼音搜索**：`nihao`、`nh` 也能找到“你好”，覆盖多音字常见词（重庆/银行等）
 - **纯文本粘贴**：`Ctrl+Enter` 去除格式粘贴
 - **组织**：置顶（`Ctrl+P`）、删除（`Del`）、容量上限自动裁剪
 - **隐私**：密码管理器标记的机密内容（Concealed）不记录
@@ -44,7 +45,7 @@ go run ./tools/dbdump  # 开发辅助：查看历史数据库
 ```
 main.go                  # 应用壳：面板/托盘/设置/回贴编排（MyGo + Onevra）
 internal/
-├── core/                # 框架无关核心：Clip 模型、哈希去重、历史服务
+├── core/                # 框架无关核心：Clip 模型、哈希去重、历史服务、拼音索引
 ├── storage/             # core.Repository 的 SQLite 实现
 ├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
 └── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
@@ -66,3 +67,4 @@ tools/dbdump/            # 数据库只读检查工具
 - Wayland 下热键/面板依赖合成器支持（XDG portal / layer-shell）
 - macOS/Linux 的模拟粘贴尚未实现（M3）
 - 搜索为 LIKE 包含匹配（数百条量级足够），FTS5 全文索引留待历史量增大后启用
+- 拼音索引只覆盖每条内容的前 2000 字符；多音字读音组合上限 16 种，超出按首选读音（go-pinyin 纯 Go 实现）

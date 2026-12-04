@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
+
 	"openditto/internal/core"
 )
 
@@ -135,4 +137,81 @@ func TestSettings(t *testing.T) {
 	if v, _ := r.GetSetting(ctx, "capacity"); v != "800" {
 		t.Errorf("覆盖保存失败: %q", v)
 	}
+}
+
+// 拼音搜索：全拼、首字母、大小写与空格归一化、多音字词。
+func TestSearchPinyin(t *testing.T) {
+	ctx := context.Background()
+	r := openTestRepo(t)
+	base := time.Now()
+	for i, s := range []string{"你好世界", "重庆银行", "hello world"} {
+		c, _ := core.FromFormats([]core.Format{{Name: core.FormatText, Data: []byte(s)}}, nil, base.Add(time.Duration(i)*time.Minute))
+		if err := r.Insert(ctx, &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ q, want string }{
+		{"nihao", "你好世界"},
+		{"nh", "你好世界"},
+		{"NI HAO", "你好世界"},
+		{"chongqing", "重庆银行"},
+		{"yinhang", "重庆银行"},
+		{"cqyh", "重庆银行"},
+	} {
+		got, err := r.Search(ctx, tc.q, 10)
+		if err != nil || len(got) == 0 || got[0].Text != tc.want {
+			t.Errorf("查询 %q 应将 %q 排首位: %v %+v", tc.q, tc.want, err, got)
+		}
+	}
+	// 中文与 ASCII 原样搜索不受影响
+	got, _ := r.Search(ctx, "你好", 10)
+	if len(got) != 1 || got[0].Text != "你好世界" {
+		t.Errorf("中文搜索: %+v", got)
+	}
+	got, _ = r.Search(ctx, "hello", 10)
+	if len(got) != 1 || got[0].Text != "hello world" {
+		t.Errorf("ASCII 搜索: %+v", got)
+	}
+}
+
+// 旧版数据库（无拼音列）打开时自动加列并回填，旧条目可拼音搜索。
+func TestPinyinMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+	if err != nil {
+		t.Skipf("SQLite 原生模块不可用: %v", err)
+	}
+	// 旧版表结构与一条中文记录
+	if _, err := db.Execute(ctx, `CREATE TABLE clips (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL,
+		use_count INTEGER NOT NULL DEFAULT 1, pinned INTEGER NOT NULL DEFAULT 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Execute(ctx, `INSERT INTO clips (hash, kind, preview, text, created_at, last_used_at)
+		VALUES ('h1', 'text', '你好世界', '你好世界', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	r, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	got, err := r.Search(ctx, "nihao", 10)
+	if err != nil || len(got) != 1 || got[0].Text != "你好世界" {
+		t.Fatalf("迁移后旧条目应可拼音搜索: %v %+v", err, got)
+	}
+	if got[0].Pinyin == "" || got[0].Initials == "" {
+		t.Errorf("回填后索引不应为空: %+v", got[0])
+	}
+	// 再次打开不应重复迁移出错
+	r2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Close()
 }

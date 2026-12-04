@@ -148,7 +148,7 @@ func (a *app) view(c *ui.Context) {
 		ui.Row(c).Padding(16, 18).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, searchIcon).FontSize(20).TextColor(t.TextMuted)
 			input := ui.TextInputBase(c, &a.query).Bind(&a.input).Grow(1).FontSize(20).
-				Placeholder("搜索剪贴板历史").Label("搜索剪贴板历史")
+				Placeholder("搜索剪贴板历史（支持拼音）").Label("搜索剪贴板历史（支持拼音）")
 			if input.Changed() {
 				a.requestReload()
 			}
