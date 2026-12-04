@@ -13,6 +13,10 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      # 用于 step if 门控（secrets 上下文不能直接用于 if）
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -22,7 +26,43 @@ jobs:
       - name: Build installer + executable (mygo downloads NSIS automatically)
         run: go tool mygo build
 
-      - name: Optional code signing (skipped without certificate secrets)
+      # 签名路线一：SignPath Foundation（开源免费，私钥在其 HSM）。
+      # 配置 SIGNPATH_API_TOKEN secret 与 SIGNPATH_* 仓库变量后自动启用，见 docs/code-signing.md。
+      - name: Stage unsigned artifacts (SignPath)
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force signing-input | Out-Null
+          Copy-Item build/windows-amd64/openditto-setup-*.exe, build/windows-amd64/openDitto.exe, build/windows-amd64/Sqlitecore.dll signing-input/
+
+      - name: Upload unsigned artifact (SignPath requires a GitHub workflow artifact)
+        if: env.SIGNPATH_API_TOKEN != ''
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows
+          path: signing-input/
+
+      - name: Sign with SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Use signed artifacts
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: Copy-Item signed/* build/windows-amd64/ -Force
+
+      # 签名路线二：自有 PFX 证书（仅在未配置 SignPath 时生效，避免重复签名）。
+      - name: Optional code signing with own PFX (skipped without certificate secrets)
+        if: env.SIGNPATH_API_TOKEN == ''
         shell: pwsh
         env:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
@@ -31,7 +71,7 @@ jobs:
           if (-not $env:WINDOWS_CERT_PFX) { Write-Output "no certificate configured; skipping signing"; exit 0 }
           [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
-          & $signtool.FullName sign /fd SHA256 /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 build/windows-amd64/openditto-setup-*.exe build/windows-amd64/openDitto.exe
+          & $signtool.FullName sign /fd SHA256 /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 build/windows-amd64/openditto-setup-*.exe build/windows-amd64/openDitto.exe build/windows-amd64/Sqlitecore.dll
           Remove-Item cert.pfx
 
       - name: Portable zip

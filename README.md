@@ -51,6 +51,7 @@ Download the latest build from [**Releases**](https://github.com/xuejike/opendit
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows portable — unzip and run `openditto.exe` |
 
 > Windows binaries are currently unsigned, so SmartScreen may warn on first run; choose "More info → Run anyway".
+> Free open-source code signing via [SignPath Foundation](https://signpath.org) is planned — CI integration is ready, see [docs/code-signing.md](docs/code-signing.md).
 > macOS / Linux builds compile from source (see below); on-device packaging is on the roadmap.
 
 Or build from source — see [Development](#development).
@@ -144,7 +145,7 @@ hotkeys, tray, multi-format clipboard) come from MyGo; the hand-written platform
 - [x] M2 polish: tags/groups, ignore rules, restore clipboard after paste
 - [x] M3 cross-platform: macOS / Linux build + system-tool paste (on-device verification pending)
 - [x] M4a distribution: GitHub Actions CI (test + cross-compile) and tag-triggered release packaging; in-app update check against GitHub Releases
-- [ ] M4b code signing (requires a certificate; CI step ready via secrets) + silent auto-update install; longer-term encrypted cross-device sync
+- [ ] M4b code signing via SignPath Foundation (free OSS signing; CI integration ready, application pending — see [docs/code-signing.md](docs/code-signing.md)) + silent auto-update install; longer-term encrypted cross-device sync
 
 ## Known limitations
 

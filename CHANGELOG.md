@@ -3,6 +3,12 @@
 All notable changes to openDitto are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Release workflow: optional SignPath Foundation signing path (free OSS code signing; enabled via `SIGNPATH_API_TOKEN` secret + `SIGNPATH_*` repository variables), with the unsigned artifact uploaded, signed, and repackaged automatically.
+- `docs/code-signing.md`: bilingual guide for applying to SignPath Foundation and enabling signing after approval; own-PFX `signtool` path kept as fallback (now also signs `Sqlitecore.dll`).
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

@@ -50,6 +50,7 @@ openDitto 记住你复制过的一切 —— 文本、富文本、图片、文�
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows 便携版 —— 解压后运行 `openditto.exe` |
 
 > Windows 二进制暂未签名，首次运行 SmartScreen 可能提示；选择"更多信息 → 仍要运行"。
+> 计划通过 [SignPath Foundation](https://signpath.org) 获得免费开源代码签名——CI 已集成，见 [docs/code-signing.md](docs/code-signing.md)。
 > macOS / Linux 目前从源码构建（见下）；真机打包在路线图中。
 
 或从源码构建 —— 见[开发](#开发)。
@@ -142,7 +143,7 @@ tools/logo/              # 再生 logo PNG 的 CLI
 - [x] M2 体验完善：标签分组、忽略规则、粘贴后恢复剪贴板
 - [x] M3 跨平台：macOS / Linux 可构建 + 系统工具模拟粘贴（真机验证待做）
 - [x] M4a 分发：GitHub Actions CI（测试 + 交叉编译）与 tag 触发自动打包发布；应用内检查更新（GitHub Releases）
-- [ ] M4b 代码签名（需证书；CI 已备可选 signtool 步骤）+ 静默自动更新安装；远期跨设备加密同步
+- [ ] M4b 代码签名（SignPath Foundation 免费开源签名；CI 已集成，待申请审批，见 [docs/code-signing.md](docs/code-signing.md)）+ 静默自动更新安装；远期跨设备加密同步
 
 ## 已知限制
 
