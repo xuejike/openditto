@@ -12,9 +12,9 @@ var (
 )
 
 const (
-	vkControl       = 0x11
-	vkV             = 0x56
-	keyeventfKeyup  = 0x0002
+	vkControl      = 0x11
+	vkV            = 0x56
+	keyeventfKeyup = 0x0002
 )
 
 // simulatePaste 按下并释放 Ctrl+V。

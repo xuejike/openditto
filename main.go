@@ -668,15 +668,23 @@ func (a *app) show() {
 		return
 	}
 	d := a.targetDisplay()
-	w, h := a.panel.Size()
-	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
+	// 隐藏态先移到目标屏，并按目标屏 DIP 复位尺寸。
+	// 跨不同缩放的屏幕时，若沿用旧屏 DIP 尺寸做换算，SetPosition 会把
+	// 旧尺寸按目标屏 DPI 重解释，首帧比例错乱、待 DPI 变更 settled 才跳回正常。
+	// 用固定的 panelWidth/panelHeight（DIP）显式 SetSize 消除该换算误差。
+	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-panelWidth)/2, d.WorkArea.Y+(d.WorkArea.Height-panelHeight)/3)
+	a.panel.SetSize(panelWidth, panelHeight)
 	a.query = ""
 	a.requestReload()
-	a.panel.Show() // 先显示窗口
-	// 热键触发时本进程非前台，Show 里的 SetForegroundWindow 可能被前台锁拦截：
-	// 强制抢占前台，确保面板真正激活，之后点别处才会失活并自动隐藏。
-	foreground.Activate(a.panel.NativeHandle())
-	a.input.Focus() // 再聚焦搜索框，保证键盘输入落到输入框
+	// 下一主循环回合再显示+抢占前台：让跨屏 DPI 变更与内容重排在隐藏态完成，
+	// 用户看到的首帧即正确比例，不再"卡一下"。
+	a.panel.Update(func() {
+		a.panel.Show()
+		// 热键触发时本进程非前台，Show 里的 SetForegroundWindow 可能被前台锁拦截：
+		// 强制抢占前台，确保面板真正激活，之后点别处才会失活并自动隐藏。
+		foreground.Activate(a.panel.NativeHandle())
+		a.input.Focus() // 再聚焦搜索框，保证键盘输入落到输入框
+	})
 }
 
 // targetDisplay 选面板弹出的屏幕：优先前台窗口（用户正在打字、光标/焦点所在）

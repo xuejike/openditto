@@ -73,7 +73,7 @@ internal/
 ├── core/                # framework-agnostic core: Clip model, hash dedup, history service, pinyin index
 ├── storage/             # SQLite implementation of core.Repository
 ├── watcher/             # Clipboard.OnChanged → multi-format normalization → insert
-├── paste/               # simulate Ctrl+V (Windows keybd_event, pure Go syscall)
+├── paste/               # simulate paste (Windows keybd_event syscall; macOS osascript; Linux xdotool/wtype)
 ├── foreground/          # monitor of the foreground window + forced foreground activation (GetForegroundWindow/MonitorFromWindow/AttachThreadInput)
 ├── i18n/                # language catalogs, system language detection, relative-time/preview localization
 └── logo/                # pure-Go rasterizer of the brand mark (full-color + tray/template variants)
@@ -89,13 +89,13 @@ The core layer does not import MyGo, so the UI framework is replaceable; platfor
 - [x] Quick paste: global hotkeys for items 1–10, per-slot customization/disable
 - [x] Localization: Simplified Chinese / English / follow system, live switching
 - [x] M2 polish: groups/tags, ignore rules, restore clipboard after paste
-- [ ] M3 cross-platform: macOS (accessibility permission guidance), Linux (X11 first, Wayland fallback)
+- [x] M3 cross-platform: macOS / Linux build + system-tool paste (osascript / xdotool / wtype); on-device verification pending
 - [ ] M4 distribution: signing, auto-update, CI; longer-term encrypted cross-device sync
 
 ## Known limitations
 
 - On Wayland, hotkeys/panel depend on compositor support (XDG portal / layer-shell)
-- Simulated paste on macOS/Linux is not implemented yet (M3)
+- Simulated paste on macOS needs osascript + Accessibility permission; on Linux needs xdotool (X11) or wtype (Wayland). Without them the item is copied to the clipboard but not auto-pasted
 - Search is LIKE substring matching (fine for hundreds of items); FTS5 full-text indexing is deferred until the history grows
 - The pinyin index covers only the first 2000 characters of each item; polyphonic readings are capped at 16 combinations, beyond which the primary reading is used (go-pinyin, pure Go)
 - History previews are stored as canonical Chinese templates and rendered in the current language at display time; the search index for image/file items is still based on the Chinese templates, so English keywords (e.g. `image`) do not match those items yet

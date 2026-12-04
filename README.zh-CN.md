@@ -74,7 +74,7 @@ internal/
 ├── core/                # 框架无关核心：Clip 模型、哈希去重、历史服务、拼音索引
 ├── storage/             # core.Repository 的 SQLite 实现
 ├── watcher/             # Clipboard.OnChanged → 多格式归一化 → 入库
-├── paste/               # 模拟 Ctrl+V（Windows keybd_event，纯 Go syscall）
+├── paste/               # 模拟粘贴（Windows keybd_event syscall；macOS osascript；Linux xdotool/wtype）
 ├── foreground/          # 前台窗口选屏 + 前台抢占激活（GetForegroundWindow/MonitorFromWindow/AttachThreadInput）
 ├── i18n/                # 多语言目录、系统语言探测、相对时间/预览本地化
 └── logo/                # 品牌图形纯 Go 光栅化（全色 + 托盘/模板变体）
@@ -94,13 +94,13 @@ tools/logo/              # 再生 logo PNG 的 CLI（复用 internal/logo）
 - [x] 快速粘贴：第 1–10 条全局热键直贴，槽位可自定义/停用
 - [x] 多语言：简体中文 / English / 跟随系统，即时切换
 - [x] M2 体验完善：分组/标签、忽略规则、粘贴后恢复剪贴板
-- [ ] M3 跨平台：macOS（辅助功能权限引导）、Linux（X11 优先，Wayland 降级）
+- [x] M3 跨平台：macOS / Linux 可构建 + 系统工具模拟粘贴（osascript / xdotool / wtype）；真机验证待做
 - [ ] M4 分发：签名、自动更新、CI；远期跨设备加密同步
 
 ## 已知限制
 
 - Wayland 下热键/面板依赖合成器支持（XDG portal / layer-shell）
-- macOS/Linux 的模拟粘贴尚未实现（M3）
+- macOS 模拟粘贴需 osascript 与辅助功能权限；Linux 需 xdotool（X11）或 wtype（Wayland）。缺工具时仅写入剪贴板、不自动粘贴
 - 搜索为 LIKE 包含匹配（数百条量级足够），FTS5 全文索引留待历史量增大后启用
 - 拼音索引只覆盖每条内容的前 2000 字符；多音字读音组合上限 16 种，超出按首选读音（go-pinyin 纯 Go 实现）
 - 历史预览以规范中文模板存储、显示期按当前语言渲染；图片/文件条目的搜索索引仍基于中文模板，英文关键词（如 image）暂不匹配这类条目
