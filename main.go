@@ -591,7 +591,10 @@ func (a *app) show() {
 	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
 	a.query = ""
 	a.requestReload()
-	a.panel.Show()  // 先显示并激活窗口，取得前台
+	a.panel.Show() // 先显示窗口
+	// 热键触发时本进程非前台，Show 里的 SetForegroundWindow 可能被前台锁拦截：
+	// 强制抢占前台，确保面板真正激活，之后点别处才会失活并自动隐藏。
+	foreground.Activate(a.panel.NativeHandle())
 	a.input.Focus() // 再聚焦搜索框，保证键盘输入落到输入框
 }
 
