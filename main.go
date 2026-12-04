@@ -482,6 +482,34 @@ func (a *app) pasteClip(plain bool) {
 }
 
 // show 在目标屏幕居中偏上显示面板，清空搜索并聚焦输入框。
+// newPanel 创建剪贴板面板：无边框毛玻璃、置顶工具窗口。
+// Esc/Alt-F4 关闭改为隐藏；失去焦点（点了别的窗口）自动隐藏。
+func (a *app) newPanel() *mygo.Window {
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title:         "openDitto",
+		Panel:         true,
+		Hidden:        true,
+		Frameless:     true,
+		Transparent:   true,
+		Vibrancy:      mygo.VibrancyGlass,
+		CornerRadius:  16,
+		Width:         panelWidth,
+		Height:        panelHeight,
+		DisableResize: true,
+		Content:       ui.View(a.view),
+	})
+	w.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting {
+			return
+		}
+		e.PreventDefault()
+		w.Hide()
+	})
+	// 失焦自动隐藏：点面板以外的任何窗口即收起，符合剪贴板管理器习惯。
+	w.OnBlur(w.Hide)
+	return w
+}
+
 func (a *app) show() {
 	if a.panel == nil {
 		return
@@ -491,8 +519,8 @@ func (a *app) show() {
 	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
 	a.query = ""
 	a.requestReload()
-	a.input.Focus()
-	a.panel.Show()
+	a.panel.Show()  // 先显示并激活窗口，取得前台
+	a.input.Focus() // 再聚焦搜索框，保证键盘输入落到输入框
 }
 
 // targetDisplay 选面板弹出的屏幕：优先前台窗口（用户正在打字、光标/焦点所在）
@@ -869,28 +897,7 @@ func (a *app) ready() {
 		}()
 	}
 
-	a.panel = mygo.NewWindow(mygo.WindowOptions{
-		Title:         "openDitto",
-		Panel:         true,
-		Hidden:        true,
-		Frameless:     true,
-		Transparent:   true,
-		Vibrancy:      mygo.VibrancyGlass,
-		CornerRadius:  16,
-		Width:         panelWidth,
-		Height:        panelHeight,
-		DisableResize: true,
-		Content:       ui.View(a.view),
-	})
-	// Esc/Alt-F4 关闭时改为隐藏，退出时才真正销毁。
-	a.panel.OnClose(func(e *mygo.CloseEvent) {
-		if a.quitting {
-			return
-		}
-		e.PreventDefault()
-		a.panel.Hide()
-	})
-	a.panel.OnBlur(a.panel.Hide)
+	a.panel = a.newPanel()
 
 	a.hist.SetOnChange(func() { a.panel.Update(a.reload) })
 	a.watch = watcher.Start(a.hist)
