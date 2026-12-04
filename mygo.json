@@ -1,7 +1,7 @@
 {
   "name": "openDitto",
   "identifier": "dev.openditto.app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "icon": "resources/logo@2x.png",
   "out": "build",
   "macos": { "infoPlist": { "LSUIElement": true } },
