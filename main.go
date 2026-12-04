@@ -1,0 +1,648 @@
+// openDitto 是跨平台剪贴板管理器：监听系统剪贴板、保留多格式历史，
+// 全局热键呼出无边框面板，搜索后一键回贴到原应用。
+// MVP 面向 Windows；核心逻辑在 internal/core，与 UI 框架解耦。
+//
+//	go tool mygo dev    # 开发运行
+//	go tool mygo build  # 打包
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"github.com/oneo-me/onevra/source/theme"
+
+	"openditto/internal/core"
+	"openditto/internal/paste"
+	"openditto/internal/storage"
+	"openditto/internal/watcher"
+)
+
+const (
+	panelWidth, panelHeight = 680, 480
+	iconSize                = 22 // DIPs
+	thumbSize               = 34 // DIPs
+	listLimit               = 200
+	defaultCapacity         = 500
+)
+
+// 快捷键依次尝试：避开 Alt+Space（Raycast/PowerToys 占用）。
+var defaultShortcuts = []string{"Alt+Shift+Space", "CmdOrCtrl+Alt+Shift+Space"}
+
+// SVG 图标（Lucide 风格，stroke 继承主题色）。
+var (
+	searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
+	textIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`))
+	htmlIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>`))
+	imageIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>`))
+	filesIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`))
+)
+
+func kindIcon(k core.Kind) *ui.SVG {
+	switch k {
+	case core.KindHTML:
+		return htmlIcon
+	case core.KindImage:
+		return imageIcon
+	case core.KindFiles:
+		return filesIcon
+	default:
+		return textIcon
+	}
+}
+
+// app 持有面板展示的状态。视图与回调在主线程读写它；
+// 数据库等慢操作在 goroutine 完成后经 Window.Update 发布。
+type app struct {
+	panel       *mygo.Window
+	settingsWin *mygo.Window
+	tray        *mygo.Tray
+	shortcut    string
+
+	hist  *core.History
+	repo  *storage.Repo
+	watch *watcher.Watcher
+
+	clips  []core.Clip
+	query  string
+	chosen int
+	list   ui.ListState
+	input  ui.Handle
+	thumbs map[int64]*ui.Bitmap
+
+	reloadSeq atomic.Int64
+	quitting  bool
+
+	// 依赖注入，便于 ui.Tester 无窗口测试。
+	pasteFn  func(plain bool)
+	reloadFn func()
+
+	// 设置页状态：applied* 记录已生效值，用于识别用户改动。
+	capacity        float64
+	appliedCapacity float64
+	openAtLogin     bool
+	appliedLogin    bool
+}
+
+// view 构建快捷面板：搜索框 + 虚拟化历史列表 + 底部提示。
+func (a *app) view(c *ui.Context) {
+	theme.Apply(c)
+	t := c.Theme()
+	root := c.Root()
+	if c.Vibrancy() {
+		root.Background(ui.Transparent) // 让毛玻璃材质透出来
+	} else {
+		root.Background(t.Background)
+	}
+	// 有搜索词时 Esc 先清空，再按一次关闭面板。
+	if a.query != "" && c.Shortcut(0, ui.KeyEscape) {
+		a.query = ""
+		a.requestReload()
+	}
+	if c.Shortcut(0, ui.KeyDown) {
+		a.choose(a.chosen + 1)
+	}
+	if c.Shortcut(0, ui.KeyUp) {
+		a.choose(a.chosen - 1)
+	}
+	if c.Shortcut(0, ui.KeyEnter) {
+		a.pasteFn(false)
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyEnter) {
+		a.pasteFn(true) // 纯文本粘贴
+	}
+	if c.Shortcut(0, ui.KeyDelete) {
+		a.deleteChosen()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyP) {
+		a.pinChosen()
+	}
+	c.OnShortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
+
+	ui.Column(c).Fill().Children(func() {
+		ui.Row(c).Padding(16, 18).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, searchIcon).FontSize(20).TextColor(t.TextMuted)
+			input := ui.TextInputBase(c, &a.query).Bind(&a.input).Grow(1).FontSize(20).
+				Placeholder("搜索剪贴板历史").Label("搜索剪贴板历史")
+			if input.Changed() {
+				a.requestReload()
+			}
+			// 输入框聚焦时 Enter 优先由它消费。
+			if input.Submitted() {
+				a.pasteFn(false)
+			}
+		})
+		ui.Divider(c)
+		a.list.Selected = &a.chosen
+		a.list.KeepAccent = true // 搜索框持有键盘焦点
+		a.list.Key = func(i int) any { return a.clips[i].ID }
+		a.list.Label = func(i int) string { return a.clips[i].Preview }
+		list := ui.List(c, &a.list, len(a.clips), func(i int) { a.row(c, i) }).Grow(1).Padding(6).Children(func() {
+			if len(a.clips) == 0 {
+				msg := "暂无剪贴板历史，复制点内容试试"
+				if a.query != "" {
+					msg = "没有匹配的内容"
+				}
+				ui.Text(c, msg).TextColor(t.TextMuted).Padding(16)
+			}
+		})
+		if list.Submitted() {
+			a.pasteFn(false)
+		}
+		ui.Divider(c)
+		ui.Row(c).Padding(8, 16).Gap(16).Children(func() {
+			ui.Text(c, keys(a.shortcut)+" 显示/隐藏").FontSize(11).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, "↑↓ 选择 · ↵ 粘贴 · "+keys("Cmd")+"+↵ 纯文本 · Del 删除 · "+keys("Cmd")+"+P 置顶").
+				FontSize(11).TextColor(t.TextMuted)
+		})
+	})
+}
+
+// row 渲染一条历史：类型图标/缩略图 + 预览 + 时间与使用信息。
+func (a *app) row(c *ui.Context, i int) {
+	clip := a.clips[i]
+	t := c.Theme()
+	bg := ui.Transparent
+	text, muted := t.Text, t.TextMuted
+	if i == a.chosen {
+		bg = t.Accent.Alpha(0.85)
+		text, muted = t.AccentText, t.AccentText.Alpha(0.75)
+	}
+	ui.Row(c).Padding(6, 10).Gap(12).AlignItems(ui.Center).Radius(8).Background(bg).Children(func() {
+		if clip.Kind == core.KindImage {
+			if b := a.thumbs[clip.ID]; b != nil {
+				ui.Image(c, b).Size(thumbSize, thumbSize)
+			} else {
+				ui.Icon(c, imageIcon).FontSize(iconSize).TextColor(muted)
+			}
+		} else {
+			ui.Icon(c, kindIcon(clip.Kind)).FontSize(iconSize).TextColor(muted)
+		}
+		ui.Column(c).Grow(1).Gap(1).Children(func() {
+			ui.Text(c, clip.Preview).TextColor(text).SingleLine()
+			sub := core.RelativeTime(clip.LastUsedAt, time.Now())
+			if clip.UseCount > 1 {
+				sub += fmt.Sprintf(" · 用过 %d 次", clip.UseCount)
+			}
+			if clip.Pinned {
+				sub += " · 已置顶"
+			}
+			ui.Text(c, sub).FontSize(11).TextColor(muted).SingleLine()
+		})
+	})
+}
+
+// keys 按平台拼写快捷键修饰键。
+func keys(s string) string {
+	if runtime.GOOS != "darwin" {
+		return s
+	}
+	return strings.NewReplacer("CmdOrCtrl+", "⌘", "Cmd+", "⌘", "Ctrl+", "⌃", "Alt+", "⌥", "Shift+", "⇧").Replace(s)
+}
+
+func (a *app) choose(i int) {
+	a.chosen = max(0, min(i, len(a.clips)-1))
+	if len(a.clips) > 0 {
+		a.list.ScrollIntoView(a.chosen)
+	}
+}
+
+func (a *app) requestReload() {
+	if a.reloadFn != nil {
+		a.reloadFn()
+	}
+}
+
+// reload 在 goroutine 查询数据库，结果经 Update 发布回主线程；
+// 序列号丢弃过期结果，避免快速输入时旧查询覆盖新查询。
+func (a *app) reload() {
+	seq := a.reloadSeq.Add(1)
+	q := strings.TrimSpace(a.query)
+	go func() {
+		ctx := context.Background()
+		var clips []core.Clip
+		var err error
+		if q == "" {
+			clips, err = a.hist.Recent(ctx, listLimit)
+		} else {
+			clips, err = a.hist.Search(ctx, q, listLimit)
+		}
+		if err != nil {
+			log.Printf("查询历史: %v", err)
+			return
+		}
+		a.panel.Update(func() {
+			if seq != a.reloadSeq.Load() {
+				return
+			}
+			a.clips = clips
+			a.choose(0)
+			a.loadThumbs(clips)
+		})
+	}()
+}
+
+// loadThumbs 为图片剪辑异步生成缩略图；nil 占位防止重复解码。
+func (a *app) loadThumbs(clips []core.Clip) {
+	if len(a.thumbs) > 300 {
+		a.thumbs = map[int64]*ui.Bitmap{} // 简单淘汰策略
+	}
+	for _, clip := range clips {
+		if clip.Kind != core.KindImage {
+			continue
+		}
+		if _, ok := a.thumbs[clip.ID]; ok {
+			continue
+		}
+		a.thumbs[clip.ID] = nil
+		id := clip.ID
+		go func() {
+			formats, err := a.hist.Formats(context.Background(), id)
+			if err != nil {
+				return
+			}
+			var pngData []byte
+			for _, f := range formats {
+				if f.Name == core.FormatPNG {
+					pngData = f.Data
+					break
+				}
+			}
+			if len(pngData) == 0 {
+				return
+			}
+			bmp, err := ui.DecodeBitmapScaled(pngData, thumbSize*2)
+			if err != nil || bmp == nil {
+				return
+			}
+			a.panel.Update(func() { a.thumbs[id] = bmp })
+		}()
+	}
+}
+
+// deleteChosen 删除选中的历史条目。
+func (a *app) deleteChosen() {
+	if a.hist == nil || a.chosen >= len(a.clips) {
+		return
+	}
+	id := a.clips[a.chosen].ID
+	go func() {
+		if err := a.hist.Delete(context.Background(), id); err != nil {
+			log.Printf("删除剪辑: %v", err)
+		}
+	}()
+}
+
+// pinChosen 切换选中条目的置顶状态。
+func (a *app) pinChosen() {
+	if a.hist == nil || a.chosen >= len(a.clips) {
+		return
+	}
+	clip := a.clips[a.chosen]
+	go func() {
+		if err := a.hist.SetPinned(context.Background(), clip.ID, !clip.Pinned); err != nil {
+			log.Printf("置顶剪辑: %v", err)
+		}
+	}()
+}
+
+// pasteClip 回贴选中剪辑：隐藏面板归还焦点 → 写回剪贴板 → 模拟 Ctrl+V。
+// plain 为 true 时只写纯文本（Ctrl+Enter）。
+func (a *app) pasteClip(plain bool) {
+	if a.chosen >= len(a.clips) {
+		return
+	}
+	clip := a.clips[a.chosen]
+	a.panel.Hide()
+	go func() {
+		ctx := context.Background()
+		formats, err := a.hist.Formats(ctx, clip.ID)
+		if err != nil {
+			log.Printf("加载格式: %v", err)
+			return
+		}
+		var data transfer.Data
+		var written []core.Format
+		if plain {
+			text := clip.Text
+			if text == "" {
+				for _, f := range formats {
+					if f.Name == core.FormatText {
+						text = string(f.Data)
+						break
+					}
+				}
+			}
+			if text == "" {
+				return
+			}
+			written = []core.Format{{Name: core.FormatText, Data: []byte(text)}}
+			data = transfer.TextData(text)
+		} else {
+			if len(formats) == 0 {
+				return
+			}
+			written = formats
+			reps := make([]transfer.Representation, 0, len(formats))
+			for _, f := range formats {
+				reps = append(reps, transfer.Bytes(transfer.Format(f.Name), f.Data))
+			}
+			data = transfer.New(transfer.NewItem(reps...))
+		}
+		// 声明自身写入，监听器按哈希跳过，避免污染历史。
+		a.watch.ExpectWrite(core.ComputeHash(written))
+		if err := mygo.Clipboard.Write(data); err != nil {
+			log.Printf("写剪贴板: %v", err)
+			return
+		}
+		time.Sleep(80 * time.Millisecond) // 等待前台窗口恢复
+		if err := paste.SimulatePaste(); err != nil {
+			log.Printf("模拟粘贴: %v", err)
+		}
+		if err := a.hist.Touch(ctx, clip.ID); err != nil {
+			log.Print(err)
+		}
+	}()
+}
+
+// show 在指针所在屏幕居中偏上显示面板，清空搜索并聚焦输入框。
+func (a *app) show() {
+	if a.panel == nil {
+		return
+	}
+	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+	w, h := a.panel.Size()
+	a.panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+(d.WorkArea.Height-h)/3)
+	a.query = ""
+	a.requestReload()
+	a.input.Focus()
+	a.panel.Show()
+}
+
+func (a *app) toggle() {
+	if a.panel.IsVisible() {
+		a.panel.Hide()
+	} else {
+		a.show()
+	}
+}
+
+// openSettings 打开（或前置）设置窗口。
+func (a *app) openSettings() {
+	if a.settingsWin != nil {
+		a.settingsWin.Show()
+		return
+	}
+	a.capacity = float64(a.hist.Limit())
+	a.appliedCapacity = a.capacity
+	a.openAtLogin = mygo.App.OpenAtLogin()
+	a.appliedLogin = a.openAtLogin
+	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
+		Title:     "openDitto 设置",
+		Width:     420,
+		Height:    400,
+		MinWidth:  380,
+		MinHeight: 360,
+		StateKey:  "settings",
+		Content:   ui.View(a.settingsView),
+	})
+	a.settingsWin.OnClose(func(*mygo.CloseEvent) { a.settingsWin = nil })
+}
+
+// settingsView 用 Onevra 组件构建设置页。
+func (a *app) settingsView(c *ui.Context) {
+	theme.Apply(c)
+	t := c.Theme()
+	ui.Column(c).Fill().Padding(24).Gap(18).Children(func() {
+		components.Text(c, "设置").FontSize(20).Bold()
+		ui.Column(c).Gap(6).Children(func() {
+			components.Text(c, "历史容量（未置顶条数上限）").TextColor(t.TextMuted)
+			ni := components.NumberInput(c, &a.capacity, 100, 5000, 100)
+			ni.Width(200)
+			if ni.Changed() {
+				a.applyCapacity()
+			}
+		})
+		components.Switch(c, &a.openAtLogin, "开机自动启动")
+		if a.openAtLogin != a.appliedLogin {
+			a.applyLogin()
+		}
+		components.Text(c, "全局快捷键："+keys(a.shortcut)).TextColor(t.TextMuted)
+		if components.Button(c, "清空剪贴板历史", components.ButtonOutline).Clicked() {
+			go a.confirmClear()
+		}
+	})
+}
+
+// applyCapacity 应用容量改动并持久化。
+func (a *app) applyCapacity() {
+	if a.capacity == a.appliedCapacity {
+		return
+	}
+	a.appliedCapacity = a.capacity
+	n := int(a.capacity)
+	go func() {
+		ctx := context.Background()
+		if err := a.hist.SetLimit(ctx, n); err != nil {
+			log.Printf("设置容量: %v", err)
+			return
+		}
+		if err := a.hist.SaveSetting(ctx, "capacity", strconv.Itoa(n)); err != nil {
+			log.Print(err)
+		}
+	}()
+}
+
+// applyLogin 应用开机自启改动。
+func (a *app) applyLogin() {
+	a.appliedLogin = a.openAtLogin
+	want := a.openAtLogin
+	go func() {
+		if err := mygo.App.SetOpenAtLogin(want); err != nil {
+			log.Printf("设置开机自启: %v", err)
+		}
+	}()
+}
+
+// confirmClear 弹出原生确认对话框后清空历史。
+func (a *app) confirmClear() {
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent:             a.settingsWin,
+		Type:               mygo.MessageWarning,
+		Title:              "清空剪贴板历史",
+		Message:            "删除全部历史记录（含置顶）？此操作不可撤销。",
+		Buttons:            []string{"取消", "清空"},
+		DefaultButton:      0,
+		CancelButton:       0,
+		DestructiveButtons: []int{1},
+	})
+	if err != nil || res.Button != 1 {
+		return
+	}
+	if err := a.hist.Clear(context.Background()); err != nil {
+		log.Printf("清空历史: %v", err)
+	}
+}
+
+// ready 在应用就绪后初始化存储、监听、面板、热键与托盘。
+func (a *app) ready() {
+	ctx := context.Background()
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	repo, err := storage.Open(ctx, filepath.Join(dir, "openditto.db"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	a.repo = repo
+	limit := defaultCapacity
+	if s, err := repo.GetSetting(ctx, "capacity"); err == nil {
+		if v, err := strconv.Atoi(s); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	a.hist = core.NewHistory(repo, limit)
+	a.thumbs = map[int64]*ui.Bitmap{}
+	a.pasteFn = a.pasteClip
+	a.reloadFn = a.reload
+
+	a.panel = mygo.NewWindow(mygo.WindowOptions{
+		Title:         "openDitto",
+		Panel:         true,
+		Hidden:        true,
+		Frameless:     true,
+		Transparent:   true,
+		Vibrancy:      mygo.VibrancyGlass,
+		CornerRadius:  16,
+		Width:         panelWidth,
+		Height:        panelHeight,
+		DisableResize: true,
+		Content:       ui.View(a.view),
+	})
+	// Esc/Alt-F4 关闭时改为隐藏，退出时才真正销毁。
+	a.panel.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting {
+			return
+		}
+		e.PreventDefault()
+		a.panel.Hide()
+	})
+	a.panel.OnBlur(a.panel.Hide)
+
+	a.hist.SetOnChange(func() { a.panel.Update(a.reload) })
+	a.watch = watcher.Start(a.hist)
+	a.watch.CaptureNow() // 启动时收录当前剪贴板内容
+
+	// 热键：优先用户保存的设置，其次依次尝试默认值。
+	candidates := append([]string{a.hist.Setting(ctx, "shortcut", "")}, defaultShortcuts...)
+	for _, s := range candidates {
+		if s == "" {
+			continue
+		}
+		if err := mygo.GlobalShortcut.Register(s, a.toggle); err == nil {
+			a.shortcut = s
+			break
+		} else {
+			log.Printf("快捷键 %s: %v", s, err)
+		}
+	}
+	a.setUpTray()
+	if !mygo.App.WasOpenedAtLogin() {
+		a.show() // 用户手动启动：展示面板
+	}
+}
+
+func (a *app) setUpTray() {
+	var err error
+	a.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: trayIcon(), IconIsTemplate: true, ToolTip: "openDitto"})
+	if err != nil {
+		log.Print("no tray icon: ", err)
+		return
+	}
+	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "显示剪贴板", Accelerator: a.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }},
+		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		mygo.Separator(),
+		{Label: "开机自动启动", Type: mygo.MenuItemCheckbox, ID: "login", Checked: mygo.App.OpenAtLogin(),
+			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+				if err := mygo.App.SetOpenAtLogin(it.Checked); err != nil {
+					log.Print(err)
+				}
+			}},
+		mygo.Separator(),
+		{Role: mygo.RoleQuit},
+	}))
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
+}
+
+// trayIcon 画一个剪贴板图形：蓝色（macOS 用黑色模板供系统着色）。
+func trayIcon() []byte {
+	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	ink := color.NRGBA{R: 79, G: 124, B: 255, A: 255}
+	if runtime.GOOS == "darwin" {
+		ink = color.NRGBA{A: 255}
+	}
+	fill := func(x0, y0, x1, y1 int) {
+		draw.Draw(img, image.Rect(x0, y0, x1, y1), image.NewUniform(ink), image.Point{}, draw.Src)
+	}
+	// 板身外框（2px 边）
+	fill(7, 6, 25, 8)
+	fill(7, 26, 25, 28)
+	fill(7, 6, 9, 28)
+	fill(23, 6, 25, 28)
+	// 顶部夹子
+	fill(12, 3, 20, 9)
+	// 两条内容线
+	fill(11, 13, 21, 15)
+	fill(11, 18, 21, 20)
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+func main() {
+	if !mygo.App.RequestSingleInstanceLock() {
+		return // 已有实例运行，由它的 OnSecondInstance 显示面板
+	}
+	a := &app{}
+	mygo.App.SetName("openDitto")
+	// 无 Dock/任务栏图标（macOS 打包时由 LSUIElement 声明）。
+	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	mygo.App.OnWindowAllClosed(func() {}) // 无窗口时保持运行
+	mygo.App.OnSecondInstance(func([]string, string) { a.show() })
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+	mygo.App.OnQuitCanceled(func() { a.quitting = false })
+	mygo.App.OnQuit(func() {
+		if a.watch != nil {
+			a.watch.Stop()
+		}
+		if a.repo != nil {
+			a.repo.Close()
+		}
+	})
+	mygo.App.WhenReady(a.ready)
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
