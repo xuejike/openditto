@@ -30,7 +30,7 @@ Built on the [MyGo](https://github.com/egoist/mygo) native UI framework (GPU-ren
 ## Features
 
 - **Full-fidelity history** — captures text / HTML / PNG / file lists and keeps the raw multi-format data, so pasting restores exactly what you copied.
-- **Summon & paste** — global hotkey opens the panel on the active window's monitor (multi-monitor and mixed-DPI friendly); Enter pastes, `Ctrl+Enter` pastes plain text; clicking anywhere else dismisses it.
+- **Summon & paste** — global hotkey opens the panel on the active window's monitor (multi-monitor and mixed-DPI friendly); Enter pastes, `Ctrl+Enter` pastes plain text; `Shift+↑/↓` multi-selects items and Enter pastes their texts merged; clicking anywhere else dismisses it.
 - **Quick paste** — `Ctrl+Alt+1`…`9` / `0` paste items 1–10 without opening the panel; every slot is re-recordable or disableable, and the panel shows the matching digit badge.
 - **Search that understands Chinese** — substring, full pinyin (`nihao`) and initials (`nh`), plus `#tag` filters combinable with text queries.
 - **Organize** — pin (`Ctrl+P`), tag (`Ctrl+T`), delete (`Del`), capacity-based auto trimming.
@@ -72,13 +72,14 @@ Or build from source — see [Development](#development).
 | `Alt+Shift+Space` | Show/hide the panel (default; re-recordable in Settings) |
 | `Ctrl+Alt+1`…`Ctrl+Alt+9` | Paste items 1–9 without opening the panel |
 | `Ctrl+Alt+0` | Paste item 10 without opening the panel |
-| `↑` / `↓` | Select an item |
-| `Enter` | Paste in original formats |
+| `↑` / `↓` | Select an item (leaves multi-select) |
+| `Shift+↑` / `Shift+↓` | Extend the selection across multiple items |
+| `Enter` | Paste in original formats; with multiple items selected, paste their texts merged |
 | `Ctrl+Enter` | Paste as plain text |
 | `Ctrl+P` | Pin/unpin |
 | `Ctrl+T` | Edit tags of the selected item |
 | `Del` | Delete the item |
-| `Esc` | Clear search / close the panel |
+| `Esc` | Exit multi-select / clear search / close the panel |
 
 All hotkeys (main + 10 quick slots) are re-recordable in **Settings → Shortcuts**, with conflict detection.
 

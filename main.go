@@ -130,25 +130,28 @@ type app struct {
 	repo  *storage.Repo
 	watch *watcher.Watcher
 
-	clips    []core.Clip
-	previews []string // 与 clips 平行：按显示宽度截断的预览，reload 时预计算
-	subs     []string // 与 clips 平行的副文案，reload 时预计算，避免每帧格式化
-	query    string
-	chosen   int
-	list     ui.ListState
-	input    ui.Handle
-	thumbs   map[int64]*ui.Bitmap
+	clips     []core.Clip
+	previews  []string // 与 clips 平行：按显示宽度截断的预览，reload 时预计算
+	subs      []string // 与 clips 平行的副文案，reload 时预计算，避免每帧格式化
+	query     string
+	chosen    int
+	selActive bool // Shift 多选态：锚点到当前项的连续范围
+	selAnchor int  // 多选锚点（首次按 Shift+方向键时的 chosen）
+	list      ui.ListState
+	input     ui.Handle
+	thumbs    map[int64]*ui.Bitmap
 
 	reloadSeq atomic.Int64
 	quitting  bool
 
 	// 依赖注入，便于 ui.Tester 无窗口测试。
-	pasteFn      func(plain bool)
-	pasteClipFn  func(clip core.Clip, plain bool) // 实际回贴一条（默认 pasteClipAsync）
-	reloadFn     func()
-	registerFn   func(acc string, fn func()) error // 试注册全局热键并绑定回调
-	unregisterFn func(acc string)                  // 注销全局热键
-	saveFn       func(key, val string)             // 异步持久化设置
+	pasteFn       func(plain bool)
+	pasteClipFn   func(clip core.Clip, plain bool) // 实际回贴一条（默认 pasteClipAsync）
+	pasteMergedFn func(clips []core.Clip)          // 实际合并回贴多选（默认 pasteMergedAsync）
+	reloadFn      func()
+	registerFn    func(acc string, fn func()) error // 试注册全局热键并绑定回调
+	unregisterFn  func(acc string)                  // 注销全局热键
+	saveFn        func(key, val string)             // 异步持久化设置
 
 	// 设置页状态：applied* 记录已生效值，用于识别用户改动。
 	capacity        float64
@@ -190,15 +193,27 @@ func (a *app) view(c *ui.Context) {
 			a.commitTags()
 		}
 	} else {
-		// 有搜索词时 Esc 先清空，再按一次关闭面板。
+		// 多选时 Esc 先退出多选；有搜索词时 Esc 先清空，再按一次关闭面板。
+		if a.selActive && c.Shortcut(0, ui.KeyEscape) {
+			a.clearSelection()
+		}
 		if a.query != "" && c.Shortcut(0, ui.KeyEscape) {
 			a.query = ""
 			a.requestReload()
 		}
+		// Shift+方向键扩展多选范围；普通方向键移动并退出多选。
+		if c.Shortcut(ui.Shift, ui.KeyDown) {
+			a.extendSelection(a.chosen + 1)
+		}
+		if c.Shortcut(ui.Shift, ui.KeyUp) {
+			a.extendSelection(a.chosen - 1)
+		}
 		if c.Shortcut(0, ui.KeyDown) {
+			a.clearSelection()
 			a.choose(a.chosen + 1)
 		}
 		if c.Shortcut(0, ui.KeyUp) {
+			a.clearSelection()
 			a.choose(a.chosen - 1)
 		}
 		if c.Shortcut(0, ui.KeyEnter) {
@@ -262,8 +277,13 @@ func (a *app) view(c *ui.Context) {
 		ui.Divider(c)
 		ui.Row(c).Padding(8, 16).Gap(16).Children(func() {
 			ui.Text(c, i18n.T("panel.footerToggle", keys(a.shortcut))).FontSize(11).TextColor(t.TextMuted).Grow(1)
-			ui.Text(c, i18n.T("panel.footerHints", keys("Cmd"), keys("Cmd"), keys("Cmd"))).
-				FontSize(11).TextColor(t.TextMuted)
+			if a.multiSelected() {
+				lo, hi := a.selRange()
+				ui.Text(c, i18n.T("panel.selectedCount", hi-lo+1)).FontSize(11).TextColor(t.TextMuted)
+			} else {
+				ui.Text(c, i18n.T("panel.footerHints", keys("Cmd"), keys("Cmd"), keys("Cmd"))).
+					FontSize(11).TextColor(t.TextMuted)
+			}
 		})
 	})
 }
@@ -274,9 +294,12 @@ func (a *app) row(c *ui.Context, i int) {
 	t := c.Theme()
 	bg := ui.Transparent
 	text, muted := t.Text, t.TextMuted
+	lo, hi := a.selRange()
 	if i == a.chosen {
 		bg = t.Accent.Alpha(0.85)
 		text, muted = t.AccentText, t.AccentText.Alpha(0.75)
+	} else if a.selActive && i >= lo && i <= hi {
+		bg = t.Accent.Alpha(0.30) // 多选范围内非光标行：浅色强调
 	}
 	ui.Row(c).Padding(6, 10).Gap(12).AlignItems(ui.Center).Radius(8).Background(bg).Children(func() {
 		// 快速粘贴槽位序号（热键数字），固定宽度保证有无徽标时图标对齐。
@@ -408,6 +431,41 @@ func (a *app) choose(i int) {
 	}
 }
 
+// extendSelection 进入/扩展 Shift 多选：首次按下记录当前项为锚点，再移动光标。
+// 选中范围始终为锚点到 chosen 的连续区间。
+func (a *app) extendSelection(i int) {
+	if len(a.clips) == 0 {
+		return
+	}
+	if !a.selActive {
+		a.selActive = true
+		a.selAnchor = a.chosen
+	}
+	a.choose(i)
+}
+
+// clearSelection 退出多选态（普通方向键移动、Esc、刷新、粘贴后调用）。
+func (a *app) clearSelection() {
+	a.selActive = false
+}
+
+// selRange 返回多选范围（含端点）；未多选时返回 chosen,chosen。
+func (a *app) selRange() (int, int) {
+	if !a.selActive || a.selAnchor >= len(a.clips) || a.chosen >= len(a.clips) {
+		return a.chosen, a.chosen
+	}
+	if a.selAnchor <= a.chosen {
+		return a.selAnchor, a.chosen
+	}
+	return a.chosen, a.selAnchor
+}
+
+// multiSelected 报告是否选中了多条（范围大于 1）。
+func (a *app) multiSelected() bool {
+	lo, hi := a.selRange()
+	return a.selActive && hi > lo
+}
+
 func (a *app) requestReload() {
 	if a.reloadFn != nil {
 		a.reloadFn()
@@ -438,6 +496,7 @@ func (a *app) reload() {
 			}
 			a.setClips(clips)
 			a.chosen = 0
+			a.clearSelection()
 			a.list.Choose(0)
 			if len(clips) > 0 {
 				a.list.ScrollTo(0, ui.Start) // 新结果从头显示
@@ -525,14 +584,35 @@ func (a *app) pinChosen() {
 }
 
 // pasteClip 回贴选中剪辑：隐藏面板归还焦点 → 写回剪贴板 → 模拟 Ctrl+V。
-// plain 为 true 时只写纯文本（Ctrl+Enter）。
+// plain 为 true 时只写纯文本（Ctrl+Enter）。多选时改为合并回贴。
 func (a *app) pasteClip(plain bool) {
+	if a.multiSelected() {
+		a.pasteSelected()
+		return
+	}
 	if a.chosen >= len(a.clips) {
 		return
 	}
 	clip := a.clips[a.chosen]
 	a.panel.Hide()
 	a.pasteClipFn(clip, plain)
+}
+
+// pasteSelected 合并回贴多选条目：按列表顺序取选中范围，隐藏面板后一次粘贴。
+func (a *app) pasteSelected() {
+	lo, hi := a.selRange()
+	if lo >= len(a.clips) || hi < lo {
+		return
+	}
+	clips := make([]core.Clip, 0, hi-lo+1)
+	for i := lo; i <= hi; i++ {
+		clips = append(clips, a.clips[i])
+	}
+	a.clearSelection()
+	if a.panel != nil {
+		a.panel.Hide()
+	}
+	a.pasteMergedFn(clips)
 }
 
 // quickPaste 不打开面板直接回贴第 n 条（n 从 1 起，与面板无搜索时的顺序一致）。
@@ -553,21 +633,38 @@ func (a *app) quickPaste(n int) {
 	}()
 }
 
+// snapshotPrior 快照当前剪贴板用于粘贴后恢复；restore 关闭或无内容时 ok=false。
+func snapshotPrior(restore bool) (data transfer.Data, hash string, ok bool) {
+	if !restore {
+		return transfer.Data{}, "", false
+	}
+	d, pf, _, k := watcher.ReadCurrent()
+	if !k {
+		return transfer.Data{}, "", false
+	}
+	return d, core.ComputeHash(pf), true
+}
+
+// restorePrior 回贴完成后恢复先前剪贴板内容；与本次回贴相同则无需恢复。
+func (a *app) restorePrior(priorData transfer.Data, priorHash string, written []core.Format) {
+	if priorHash == "" || priorHash == core.ComputeHash(written) {
+		return
+	}
+	time.Sleep(200 * time.Millisecond) // 等目标应用读完剪贴板
+	if a.watch != nil {
+		a.watch.ExpectWrite(priorHash)
+	}
+	if err := mygo.Clipboard.Write(priorData); err != nil {
+		log.Printf("恢复剪贴板: %v", err)
+	}
+}
+
 // pasteClipAsync 写回剪贴板并模拟粘贴；慢操作在 goroutine 中执行。
 func (a *app) pasteClipAsync(clip core.Clip, plain bool) {
 	go func() {
 		ctx := context.Background()
 		// 粘贴后恢复剪贴板：先快照当前内容，回贴完成后再写回。
-		var priorData transfer.Data
-		var priorHash string
-		restore := a.restoreClip
-		if restore {
-			if d, pf, _, ok := watcher.ReadCurrent(); ok {
-				priorData, priorHash = d, core.ComputeHash(pf)
-			} else {
-				restore = false // 当前剪贴板无可恢复内容
-			}
-		}
+		priorData, priorHash, restore := snapshotPrior(a.restoreClip)
 		formats, err := a.hist.Formats(ctx, clip.ID)
 		if err != nil {
 			log.Printf("加载格式: %v", err)
@@ -614,17 +711,75 @@ func (a *app) pasteClipAsync(clip core.Clip, plain bool) {
 		if err := a.hist.Touch(ctx, clip.ID); err != nil {
 			log.Print(err)
 		}
-		// 恢复先前剪贴板内容；与本次回贴相同则无需恢复。
-		if restore && priorHash != core.ComputeHash(written) {
-			time.Sleep(200 * time.Millisecond) // 等目标应用读完剪贴板
-			if a.watch != nil {
-				a.watch.ExpectWrite(priorHash)
-			}
-			if err := mygo.Clipboard.Write(priorData); err != nil {
-				log.Printf("恢复剪贴板: %v", err)
-			}
+		if restore {
+			a.restorePrior(priorData, priorHash, written)
 		}
 	}()
+}
+
+// pasteMergedAsync 合并回贴多条剪辑：按列表顺序取各条文本，换行连接后一次粘贴。
+// 无文本的条目（纯图片/文件）跳过；全部无文本则不动作。合并结果恒为纯文本。
+func (a *app) pasteMergedAsync(clips []core.Clip) {
+	go func() {
+		ctx := context.Background()
+		var texts []string
+		var ids []int64
+		for _, c := range clips {
+			text := c.Text
+			if text == "" {
+				formats, err := a.hist.Formats(ctx, c.ID)
+				if err != nil {
+					log.Printf("加载格式: %v", err)
+					continue
+				}
+				for _, f := range formats {
+					if f.Name == core.FormatText {
+						text = string(f.Data)
+						break
+					}
+				}
+			}
+			if text == "" {
+				continue
+			}
+			texts = append(texts, text)
+			ids = append(ids, c.ID)
+		}
+		if len(texts) == 0 {
+			return
+		}
+		merged := mergeClipTexts(texts)
+		priorData, priorHash, restore := snapshotPrior(a.restoreClip)
+		written := []core.Format{{Name: core.FormatText, Data: []byte(merged)}}
+		// 声明自身写入，监听器按哈希跳过，避免污染历史。
+		a.watch.ExpectWrite(core.ComputeHash(written))
+		if err := mygo.Clipboard.Write(transfer.TextData(merged)); err != nil {
+			log.Printf("写剪贴板: %v", err)
+			return
+		}
+		time.Sleep(80 * time.Millisecond) // 等待前台窗口恢复
+		if err := paste.SimulatePaste(); err != nil {
+			log.Printf("模拟粘贴: %v", err)
+		}
+		for _, id := range ids {
+			if err := a.hist.Touch(ctx, id); err != nil {
+				log.Print(err)
+			}
+		}
+		if restore {
+			a.restorePrior(priorData, priorHash, written)
+		}
+	}()
+}
+
+// mergeClipTexts 按顺序合并各条文本为一次粘贴的内容。
+// Windows 用 CRLF 连接（兼容记事本等传统应用），其他平台用 LF。
+func mergeClipTexts(texts []string) string {
+	sep := "\n"
+	if runtime.GOOS == "windows" {
+		sep = "\r\n"
+	}
+	return strings.Join(texts, sep)
 }
 
 // slotAcc 返回槽位当前热键；slot=-1 为主热键，0..9 为快速粘贴。
@@ -721,6 +876,7 @@ func (a *app) show() {
 		a.panel.SetBounds(mygo.Rectangle{X: x, Y: y, Width: panelWidth, Height: panelHeight})
 	}
 	a.query = ""
+	a.clearSelection()
 	a.requestReload()
 	// 下一主循环回合再显示+抢占前台：让跨屏 DPI 变更与内容重排在隐藏态完成，
 	// 用户看到的首帧即正确比例，不再"卡一下"。
@@ -1416,6 +1572,7 @@ func (a *app) ready() {
 	a.thumbs = map[int64]*ui.Bitmap{}
 	a.pasteFn = a.pasteClip
 	a.pasteClipFn = a.pasteClipAsync
+	a.pasteMergedFn = a.pasteMergedAsync
 	a.reloadFn = a.reload
 	a.registerFn = func(acc string, fn func()) error { return mygo.GlobalShortcut.Register(acc, fn) }
 	a.unregisterFn = mygo.GlobalShortcut.Unregister
