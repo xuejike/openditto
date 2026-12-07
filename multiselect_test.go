@@ -121,6 +121,10 @@ func TestShiftSelectWithInputFocused(t *testing.T) {
 	if err := tt.Click(i18n.T("panel.searchPlaceholder")); err != nil {
 		t.Fatal(err)
 	}
+	tt.Type("o") // 输入字符落到搜索框，证明焦点确在输入框（真实使用状态）
+	if a.query != "o" {
+		t.Fatalf("搜索框应已聚焦并接收输入, query=%q", a.query)
+	}
 	tt.Key(ui.Shift, ui.KeyDown)
 	if a.chosen != 1 || !a.selActive {
 		t.Fatalf("输入框聚焦时 Shift+Down 应多选: chosen=%d active=%v", a.chosen, a.selActive)
