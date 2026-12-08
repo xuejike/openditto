@@ -148,7 +148,7 @@ func TestSettingsShortcutRecord(t *testing.T) {
 	if len(f.saved) != 1 || f.saved[0] != [2]string{"shortcut", "Ctrl+Alt+V"} {
 		t.Fatalf("应持久化新热键: %v", f.saved)
 	}
-	if !tt.HasText("Ctrl+Alt+V") {
+	if !tt.HasText(keys("Ctrl+Alt+V")) { // macOS 上显示为 ⌃⌥V
 		t.Errorf("设置页应显示新热键，现有 %q", tt.Texts())
 	}
 }
