@@ -108,3 +108,35 @@ jobs:
             --notes-file notes.md `
             "build/windows-amd64/openditto-setup-$ver-amd64.exe" `
             "build/openDitto-$ver-windows-amd64-portable.zip"
+  macos:
+    name: Package (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # 产出 ad hoc 签名的 universal .app 与 openditto-<ver>.dmg（未公证）
+      - name: Build app + dmg (universal)
+        run: go tool mygo build -platform darwin/universal -version "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-darwin-universal
+          path: build/darwin-universal/*.dmg
+          if-no-files-found: error
+  # Release 由 windows 任务创建；macOS 并行构建，两者完成后把 dmg 追加到同一 Release
+  macos-publish:
+    name: Publish (macOS)
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-darwin-universal
+          path: dmg
+      - name: Attach dmg to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" dmg/*.dmg --clobber -R "${{ github.repository }}"
