@@ -26,6 +26,24 @@ jobs:
           name: openditto-windows-amd64
           path: build/openditto.exe
 
+  macos:
+    name: Test & build (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+      # mygo 在 macOS 上产出 ad hoc 签名的 universal .app 与 .dmg
+      - name: Build app + dmg (universal)
+        run: go tool mygo build -platform darwin/universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openditto-darwin-universal
+          path: build/darwin-universal/*.dmg
+          if-no-files-found: error
   cross:
     name: Cross-compile (${{ matrix.goos }})
     runs-on: ubuntu-latest
