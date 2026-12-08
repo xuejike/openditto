@@ -6,6 +6,7 @@ All notable changes to openDitto are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- macOS release: tagged releases now also ship `openditto-<ver>.dmg` (universal, ad hoc signed, not notarized); CI also tests and builds on macOS.
 - Multi-select paste: hold `Shift` + `Up`/`Down` to extend a contiguous selection in the panel (anchor + cursor range, highlighted rows, footer shows the selected count); `Enter` merges the selected texts with platform line endings (CRLF on Windows) and pastes them in one go. Plain arrows or `Esc` leave multi-select; image/file-only entries without text are skipped.
 - Release workflow: optional SignPath Foundation signing path (free OSS code signing; enabled via `SIGNPATH_API_TOKEN` secret + `SIGNPATH_*` repository variables), with the unsigned artifact uploaded, signed, and repackaged automatically.
 - `docs/code-signing.md`: bilingual guide for applying to SignPath Foundation and enabling signing after approval; own-PFX `signtool` path kept as fallback (now also signs `Sqlitecore.dll`).

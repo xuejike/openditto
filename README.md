@@ -49,12 +49,16 @@ Download the latest build from [**Releases**](https://github.com/xuejike/opendit
 |---|---|
 | `openditto-setup-<ver>-amd64.exe` | Windows installer (NSIS, per-user, optional launch at login) |
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows portable — unzip and run `openditto.exe` |
+| `openditto-<ver>.dmg` | macOS universal (Apple silicon + Intel) — drag openDitto to Applications |
 
 > Windows binaries are currently unsigned, so SmartScreen may warn on first run; choose "More info → Run anyway".
 > openDitto uses [SignPath Foundation](https://signpath.org) for code signing of its Windows releases (free code signing for open source).
 > Enrollment is in progress; until the first signed release, downloads are unsigned and SmartScreen may warn on first run — choose "More info → Run anyway".
 > Details: [docs/code-signing.md](docs/code-signing.md).
-> macOS / Linux builds compile from source (see below); on-device packaging is on the roadmap.
+> The macOS app is ad hoc signed and not notarized, so Gatekeeper blocks the first launch; right-click openDitto in Applications → Open, then confirm.
+> Auto-paste needs Accessibility permission (System Settings → Privacy & Security → Accessibility).
+
+> Linux builds compile from source (see below).
 
 Or build from source — see [Development](#development).
 
@@ -104,6 +108,7 @@ Requirements: **Go 1.27.4+**. No C compiler, no WebView, no cgo.
 go tool mygo dev       # run in dev mode (hot reload)
 go test ./...          # headless UI tests + core/storage tests
 go tool mygo build     # package: build/windows-amd64/ (incl. NSIS installer)
+go tool mygo build -platform darwin/universal  # on macOS: build/darwin-universal/ (.app + .dmg)
 go run ./tools/dbdump  # dev helper: inspect the history database
 go run ./tools/logo    # regenerate brand logo PNGs (-tray for the tray variant)
 ```
