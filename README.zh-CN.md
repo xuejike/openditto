@@ -49,13 +49,16 @@ openDitto 记住你复制过的一切 —— 文本、富文本、图片、文�
 | `openditto-setup-<ver>-amd64.exe` | Windows 安装包（NSIS、 per-user、可选开机自启） |
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows 便携版 —— 解压后运行 `openditto.exe` |
 | `openditto-<ver>.dmg` | macOS 通用版（Apple 芯片 + Intel）—— 将 openDitto 拖入"应用程序" |
+| `openditto_<ver>_amd64.deb` / `_arm64.deb` | Debian / Ubuntu —— `sudo apt install ./openditto_<ver>_amd64.deb` |
+| `openditto-<ver>-1.x86_64.rpm` / `.aarch64.rpm` | Fedora / openSUSE —— `sudo dnf install ./openditto-<ver>-1.x86_64.rpm` |
+| `openditto-<ver>-linux-amd64.tar.gz` / `-arm64.tar.gz` + `install.sh` | 任意发行版、无需 root —— 两者放同一目录后运行 `sh install.sh`（装到 `~/.local`） |
 
 > Windows 二进制暂未签名，首次运行 SmartScreen 可能提示；选择"更多信息 → 仍要运行"。
 > openDitto 的 Windows 发布版本使用 [SignPath Foundation](https://signpath.org) 进行代码签名（面向开源项目的免费签名服务）。入驻申请进行中；首个签名版本发布前，下载包暂未签名，SmartScreen 可能提示，选择"更多信息 → 仍要运行"。详见 [docs/code-signing.md](docs/code-signing.md)。
 > macOS 版为 ad hoc 签名、未经公证，首次启动会被 Gatekeeper 拦截；在"应用程序"中右键 openDitto → 打开，再确认即可。
 > 自动粘贴需要辅助功能权限（系统设置 → 隐私与安全性 → 辅助功能）。
 
-> Linux 目前从源码构建（见下）。
+> Linux 自动粘贴需要 `xdotool`（X11）或 `wtype`（Wayland）；缺少时条目只写入剪贴板、不自动粘贴。
 
 或从源码构建 —— 见[开发](#开发)。
 

@@ -5,6 +5,11 @@ All notable changes to openDitto are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+### Added
+- Linux release: tagged releases now ship `.deb`, `.rpm` and `.tar.gz` + `install.sh` (per-user install to `~/.local`) for amd64 and arm64. Packages depend on GTK 3 only (no WebKitGTK; the app shows no web content).
+- CI: Linux job runs the tests, builds the packages and installs the `.deb` on Ubuntu to check its dependencies; replaces the cross-compile-only job.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
@@ -50,6 +55,7 @@ All notable changes to openDitto are documented here. Format follows
 - Brand logo (pure-Go rasterizer) embedded in window/taskbar/tray and installer.
 - NSIS installer + portable zip release assets.
 
+[0.5.0]: https://github.com/xuejike/openditto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/xuejike/openditto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xuejike/openditto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/xuejike/openditto/compare/v0.1.0...v0.2.0

@@ -140,3 +140,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" dmg/*.dmg --clobber -R "${{ github.repository }}"
+  linux:
+    name: Package (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # amd64 + arm64：deb / rpm / tar.gz；install.sh 与架构无关，只取一份
+      - name: Build packages
+        run: go tool mygo build -platform linux/amd64,linux/arm64 -version "${{ github.ref_name }}"
+      - name: Stage assets
+        run: |
+          mkdir linux-assets
+          cp build/linux-*/*.deb build/linux-*/*.rpm build/linux-*/*.tar.gz linux-assets/
+          cp build/linux-amd64/install.sh linux-assets/
+          ls -l linux-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: linux-assets/
+          if-no-files-found: error
+  # 同 macOS：等 windows 任务创建 Release 后追加
+  linux-publish:
+    name: Publish (Linux)
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: linux-assets
+      - name: Attach Linux packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" linux-assets/* --clobber -R "${{ github.repository }}"

@@ -44,19 +44,31 @@ jobs:
           name: openditto-darwin-universal
           path: build/darwin-universal/*.dmg
           if-no-files-found: error
-  cross:
-    name: Cross-compile (${{ matrix.goos }})
+  linux:
+    name: Test & build (Linux)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        goos: [linux, darwin]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: amd64
-        run: go build ./...
+      - name: Test
+        run: go test ./...
+      # mygo 产出 deb / rpm / tar.gz(+install.sh)，amd64 与 arm64
+      - name: Build packages
+        run: go tool mygo build -platform linux/amd64,linux/arm64
+      # 真装一次 deb，确认声明的依赖在 Ubuntu 上可解析
+      - name: Install deb (dependency check)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./build/linux-amd64/openditto_*_amd64.deb
+          test -x /opt/openditto/openditto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openditto-linux
+          path: |
+            build/linux-*/*.deb
+            build/linux-*/*.rpm
+            build/linux-*/*.tar.gz
+            build/linux-amd64/install.sh
+          if-no-files-found: error

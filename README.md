@@ -50,6 +50,9 @@ Download the latest build from [**Releases**](https://github.com/xuejike/opendit
 | `openditto-setup-<ver>-amd64.exe` | Windows installer (NSIS, per-user, optional launch at login) |
 | `openDitto-<ver>-windows-amd64-portable.zip` | Windows portable — unzip and run `openditto.exe` |
 | `openditto-<ver>.dmg` | macOS universal (Apple silicon + Intel) — drag openDitto to Applications |
+| `openditto_<ver>_amd64.deb` / `_arm64.deb` | Debian / Ubuntu — `sudo apt install ./openditto_<ver>_amd64.deb` |
+| `openditto-<ver>-1.x86_64.rpm` / `.aarch64.rpm` | Fedora / openSUSE — `sudo dnf install ./openditto-<ver>-1.x86_64.rpm` |
+| `openditto-<ver>-linux-amd64.tar.gz` / `-arm64.tar.gz` + `install.sh` | Any distro, no root — put both in one folder and run `sh install.sh` (installs to `~/.local`) |
 
 > Windows binaries are currently unsigned, so SmartScreen may warn on first run; choose "More info → Run anyway".
 > openDitto uses [SignPath Foundation](https://signpath.org) for code signing of its Windows releases (free code signing for open source).
@@ -58,7 +61,7 @@ Download the latest build from [**Releases**](https://github.com/xuejike/opendit
 > The macOS app is ad hoc signed and not notarized, so Gatekeeper blocks the first launch; right-click openDitto in Applications → Open, then confirm.
 > Auto-paste needs Accessibility permission (System Settings → Privacy & Security → Accessibility).
 
-> Linux builds compile from source (see below).
+> On Linux, auto-paste needs `xdotool` (X11) or `wtype` (Wayland); without them items are copied but not pasted.
 
 Or build from source — see [Development](#development).
 
