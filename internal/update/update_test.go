@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 )
 
@@ -39,7 +40,8 @@ func TestCheck(t *testing.T) {
 			"body":"notes",
 			"assets":[
 				{"name":"openDitto-0.3.0-portable.zip","browser_download_url":"https://example.com/zip"},
-				{"name":"openditto-setup-0.3.0-amd64.exe","browser_download_url":"https://example.com/setup"}
+				{"name":"openditto-setup-0.3.0-amd64.exe","browser_download_url":"https://example.com/setup"},
+				{"name":"openditto-0.3.0.dmg","browser_download_url":"https://example.com/dmg"}
 			]
 		}`))
 	}))
@@ -56,8 +58,12 @@ func TestCheck(t *testing.T) {
 	if r == nil || r.Version != "0.3.0" {
 		t.Fatalf("应检测到更新: %+v", r)
 	}
-	if r.AssetURL != "https://example.com/setup" {
-		t.Fatalf("应优先安装包直链: %s", r.AssetURL)
+	want := map[string]string{"windows": "https://example.com/setup", "darwin": "https://example.com/dmg"}[runtime.GOOS]
+	if want == "" {
+		want = "https://example.com/release"
+	}
+	if r.AssetURL != want {
+		t.Fatalf("应优先本平台安装包直链: got %s, want %s", r.AssetURL, want)
 	}
 
 	// 当前已是最新 → nil。
@@ -77,4 +83,25 @@ func (rw rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return http.DefaultTransport.RoundTrip(nr)
+}
+
+// isInstaller 按平台挑安装包：Windows 只认 setup-*.exe，macOS 只认 .dmg，其他平台不给直链。
+func TestIsInstaller(t *testing.T) {
+	cases := []struct {
+		goos, name string
+		want       bool
+	}{
+		{"windows", "openditto-setup-0.4.0-amd64.exe", true},
+		{"windows", "openditto-0.4.0.dmg", false},
+		{"windows", "openDitto-0.4.0-windows-amd64-portable.zip", false},
+		{"darwin", "openditto-0.4.0.dmg", true},
+		{"darwin", "openditto-setup-0.4.0-amd64.exe", false},
+		{"linux", "openditto-0.4.0.dmg", false},
+		{"linux", "openditto-setup-0.4.0-amd64.exe", false},
+	}
+	for _, c := range cases {
+		if got := isInstaller(c.goos, c.name); got != c.want {
+			t.Errorf("isInstaller(%q, %q)=%v, want %v", c.goos, c.name, got, c.want)
+		}
+	}
 }

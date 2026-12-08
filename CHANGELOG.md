@@ -5,8 +5,10 @@ All notable changes to openDitto are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Added
-- macOS release: tagged releases now also ship `openditto-<ver>.dmg` (universal, ad hoc signed, not notarized); CI also tests and builds on macOS.
+- macOS release: tagged releases now also ship `openditto-<ver>.dmg` (universal, ad hoc signed, not notarized); CI also tests and builds on macOS. The in-app update check now links the installer for the running platform (`.dmg` on macOS, `setup-*.exe` on Windows, Release page elsewhere).
 - Multi-select paste: hold `Shift` + `Up`/`Down` to extend a contiguous selection in the panel (anchor + cursor range, highlighted rows, footer shows the selected count); `Enter` merges the selected texts with platform line endings (CRLF on Windows) and pastes them in one go. Plain arrows or `Esc` leave multi-select; image/file-only entries without text are skipped.
 - Release workflow: optional SignPath Foundation signing path (free OSS code signing; enabled via `SIGNPATH_API_TOKEN` secret + `SIGNPATH_*` repository variables), with the unsigned artifact uploaded, signed, and repackaged automatically.
 - `docs/code-signing.md`: bilingual guide for applying to SignPath Foundation and enabling signing after approval; own-PFX `signtool` path kept as fallback (now also signs `Sqlitecore.dll`).
@@ -48,6 +50,7 @@ All notable changes to openDitto are documented here. Format follows
 - Brand logo (pure-Go rasterizer) embedded in window/taskbar/tray and installer.
 - NSIS installer + portable zip release assets.
 
+[0.4.0]: https://github.com/xuejike/openditto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xuejike/openditto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/xuejike/openditto/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/xuejike/openditto/releases/tag/v0.1.0

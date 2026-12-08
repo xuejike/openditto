@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ type Release struct {
 	Version  string // 去掉 v 前缀的版本号
 	Tag      string // 原始 tag，如 v0.3.0
 	PageURL  string // Release 页面
-	AssetURL string // 优先 Windows 安装包直链；无安装包时回退页面
+	AssetURL string // 本平台安装包直链（Windows exe / macOS dmg）；无则回退页面
 	Notes    string // Release 说明
 }
 
@@ -116,12 +117,23 @@ func Check(ctx context.Context, client *http.Client, repo, current string) (*Rel
 		AssetURL: gr.HTMLURL,
 		Notes:    gr.Body,
 	}
-	// 优先 Windows 安装包直链，便于用户一键下载。
+	// 优先本平台安装包直链，便于用户一键下载。
 	for _, a := range gr.Assets {
-		if strings.Contains(a.Name, "setup-") && strings.HasSuffix(a.Name, ".exe") {
+		if isInstaller(runtime.GOOS, a.Name) {
 			r.AssetURL = a.URL
 			break
 		}
 	}
 	return r, nil
+}
+
+// isInstaller 判断资产是否为 goos 平台的安装包：Windows 为 setup-*.exe，macOS 为 .dmg；其他平台无直链。
+func isInstaller(goos, name string) bool {
+	switch goos {
+	case "windows":
+		return strings.Contains(name, "setup-") && strings.HasSuffix(name, ".exe")
+	case "darwin":
+		return strings.HasSuffix(name, ".dmg")
+	}
+	return false
 }
